@@ -7,12 +7,14 @@ import test from "node:test"
 import {
   browserCandidatePaths,
   browserCandidates,
+  createLoginCandidateGate,
   credentialCandidatesFromPageProbe,
   environmentRecordFromBlock,
   findBrowser,
   isUsableBrowserPath,
   launchArgs,
   launchEnvironment,
+  loginVerifyBackoffMs,
   pickDesktopSession,
   startLoginWindow,
 } from "../src/cdp-login.mjs"
@@ -300,4 +302,126 @@ test("没有浏览器可开 → 明确报错，不静默", async () => {
     if (savedBrowserExe === undefined) delete process.env.MCLOUD_BROWSER_EXE
     else process.env.MCLOUD_BROWSER_EXE = savedBrowserExe
   }
+})
+
+test("登录候选退避：2 秒起倍增，8 秒后封顶 15 秒", () => {
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6].map((attemptCount) => loginVerifyBackoffMs(attemptCount)),
+    [2000, 4000, 8000, 15000, 15000, 15000],
+  )
+})
+
+test("登录候选校验：同候选退避内不重验，轮内重复跳过，换令牌立即重验", async () => {
+  let currentTime = 1_000_000
+  const verifiedCalls = []
+  const candidateGate = createLoginCandidateGate({
+    now: () => currentTime,
+    verify: async (authorization) => {
+      verifiedCalls.push(authorization)
+      return { ok: false, reason: "令牌没通过校验" }
+    },
+  })
+  const candidate = {
+    key: "13800138000|token-alpha",
+    phone: "13800138000",
+    token: "token-alpha-1234567890",
+    authorization: "Basic candidate-alpha",
+  }
+  candidateGate.beginRound()
+  const firstResult = await candidateGate.attempt(candidate)
+  assert.equal(firstResult.status, "rejected")
+  assert.equal(verifiedCalls.length, 1)
+
+  candidateGate.beginRound()
+  const duplicateResult = await candidateGate.attempt({ ...candidate })
+  assert.equal(duplicateResult.status, "deferred")
+  assert.equal(verifiedCalls.length, 1, "退避期内不能反复打校验接口")
+
+  currentTime += 1999
+  candidateGate.beginRound()
+  const deferredResult = await candidateGate.attempt(candidate)
+  assert.equal(deferredResult.status, "deferred")
+  assert.equal(verifiedCalls.length, 1)
+
+  currentTime += 1
+  candidateGate.beginRound()
+  const retriedResult = await candidateGate.attempt(candidate)
+  assert.equal(retriedResult.status, "rejected")
+  assert.equal(verifiedCalls.length, 2)
+
+  currentTime += 3999
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 2, "第二次失败后要等 4 秒")
+  currentTime += 1
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 3)
+
+  currentTime += 7999
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 3, "第三次失败后要等 8 秒")
+  currentTime += 1
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 4)
+
+  currentTime += 14999
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 4, "第四次失败后要等 15 秒")
+  currentTime += 1
+  candidateGate.beginRound()
+  await candidateGate.attempt(candidate)
+  assert.equal(verifiedCalls.length, 5)
+
+  const changedCandidate = {
+    key: "13800138000|token-beta",
+    phone: "13800138000",
+    token: "token-beta-1234567890",
+    authorization: "Basic candidate-beta",
+  }
+  candidateGate.beginRound()
+  const changedResult = await candidateGate.attempt(changedCandidate)
+  assert.equal(changedResult.status, "rejected")
+  assert.equal(verifiedCalls.length, 6, "换了令牌就是新候选，立即校验")
+
+  candidateGate.beginRound()
+  const sameRoundCandidate = {
+    key: "13800138000|token-gamma",
+    phone: "13800138000",
+    token: "token-gamma-1234567890",
+    authorization: "Basic candidate-gamma",
+  }
+  const sameRoundFirst = await candidateGate.attempt(sameRoundCandidate)
+  const sameRoundSecond = await candidateGate.attempt({ ...sameRoundCandidate })
+  assert.equal(sameRoundFirst.status, "rejected")
+  assert.equal(sameRoundSecond.status, "duplicate", "同一轮里同一授权只校验一次")
+  assert.equal(verifiedCalls.length, 7)
+})
+
+test("登录候选校验：校验通过返回 userId；未提供校验函数时直接接受", async () => {
+  const candidate = {
+    key: "13800138000|token-ok",
+    phone: "13800138000",
+    token: "token-ok-1234567890",
+    authorization: "Basic candidate-ok",
+  }
+  let verifyCalls = 0
+  const acceptingGate = createLoginCandidateGate({
+    verify: async () => {
+      verifyCalls += 1
+      return { ok: true, userId: "u-login-1" }
+    },
+  })
+  const acceptedResult = await acceptingGate.attempt(candidate)
+  assert.equal(acceptedResult.status, "accepted")
+  assert.equal(acceptedResult.userId, "u-login-1")
+  assert.equal(verifyCalls, 1)
+
+  const noVerifyGate = createLoginCandidateGate({})
+  const directResult = await noVerifyGate.attempt(candidate)
+  assert.equal(directResult.status, "accepted")
+  assert.equal(directResult.userId, undefined)
 })

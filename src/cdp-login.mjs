@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fileSystem from "node:fs"
 import operatingSystem from "node:os"
 import path from "node:path"
@@ -421,6 +422,73 @@ export function launchArgs({ port, profile, url = LOGIN_PAGE }) {
 const PHONE_NUMBER_PATTERN = /1[3-9]\d{9}/
 const TOKEN_SHAPED_PATTERN = /^[A-Za-z0-9+/=_.:-]{16,400}$/
 
+export const LOGIN_VERIFY_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 15000])
+
+export function loginVerifyBackoffMs(failedAttempts) {
+  const attemptIndex = Math.max(0, Number(failedAttempts) || 0) - 1
+  return LOGIN_VERIFY_BACKOFF_MS[Math.min(attemptIndex, LOGIN_VERIFY_BACKOFF_MS.length - 1)]
+}
+
+function candidateIdentityOf(candidateEntry) {
+  const authorizationText = String(candidateEntry?.authorization || candidateEntry?.key || candidateEntry?.token || "")
+  return crypto.createHash("sha256").update(authorizationText).digest("hex").slice(0, 16)
+}
+
+export function createLoginCandidateGate({ verify, now = Date.now, backoff = loginVerifyBackoffMs } = {}) {
+  const candidateStates = new Map()
+  const roundAttempted = new Set()
+  return {
+    beginRound() {
+      roundAttempted.clear()
+    },
+    async attempt(candidateEntry) {
+      const candidateIdentity = candidateIdentityOf(candidateEntry)
+      if (roundAttempted.has(candidateIdentity)) return { status: "duplicate" }
+      const existingState = candidateStates.get(candidateIdentity)
+      if (existingState && now() < existingState.nextAttemptAt) {
+        return {
+          status: "deferred",
+          reason: existingState.lastReason,
+          retryAfterMs: existingState.nextAttemptAt - now(),
+        }
+      }
+      roundAttempted.add(candidateIdentity)
+      if (typeof verify !== "function") {
+        candidateStates.set(candidateIdentity, { attempts: 1, nextAttemptAt: now(), lastReason: "" })
+        return { status: "accepted", candidate: candidateEntry }
+      }
+      const verificationResult = await verify(candidateEntry.authorization).catch((verifyError) => ({
+        ok: false,
+        reason: String(verifyError?.message || verifyError),
+      }))
+      const attempts = (existingState?.attempts || 0) + 1
+      if (verificationResult?.ok) {
+        candidateStates.set(candidateIdentity, { attempts, nextAttemptAt: now(), lastReason: "" })
+        return {
+          status: "accepted",
+          candidate: candidateEntry,
+          userId: verificationResult.userId,
+          result: verificationResult,
+        }
+      }
+      const failureReason = verificationResult?.reason || "令牌没通过校验"
+      candidateStates.set(candidateIdentity, {
+        attempts,
+        nextAttemptAt: now() + backoff(attempts),
+        lastReason: failureReason,
+      })
+      return { status: "rejected", reason: failureReason }
+    },
+    reset() {
+      candidateStates.clear()
+      roundAttempted.clear()
+    },
+    size() {
+      return candidateStates.size
+    },
+  }
+}
+
 function basicAuthorizationOf(phoneNumber, tokenText) {
   return `Basic ${Buffer.from(`mobile:${phoneNumber}:${tokenText}`, "utf8").toString("base64")}`
 }
@@ -690,6 +758,7 @@ export async function startLoginWindow({ url = LOGIN_PAGE, env = process.env, sp
     async waitForLogin({ timeoutMs = 300_000, intervalMs = 1500, verify } = {}) {
       const deadline = Date.now() + timeoutMs
       let lastFailureReason = "还没读到登录态"
+      const candidateGate = createLoginCandidateGate({ verify })
       try {
         for (;;) {
           if (!(await debugPortAlive())) {
@@ -715,24 +784,19 @@ export async function startLoginWindow({ url = LOGIN_PAGE, env = process.env, sp
             } catch {}
           }
 
+          candidateGate.beginRound()
           for (const candidateEntry of credentialCandidates.slice(0, 8)) {
-            if (typeof verify !== "function") {
-              return { ok: true, authorization: candidateEntry.authorization, account: candidateEntry.phone, token: candidateEntry.token }
-            }
-            const verificationResult = await verify(candidateEntry.authorization).catch((verifyError) => ({
-              ok: false,
-              reason: String(verifyError?.message || verifyError),
-            }))
-            if (verificationResult?.ok) {
+            const attemptResult = await candidateGate.attempt(candidateEntry)
+            if (attemptResult.status === "accepted") {
               return {
                 ok: true,
                 authorization: candidateEntry.authorization,
                 account: candidateEntry.phone,
                 token: candidateEntry.token,
-                userId: verificationResult.userId,
+                ...(attemptResult.userId ? { userId: attemptResult.userId } : {}),
               }
             }
-            lastFailureReason = verificationResult?.reason || "令牌没通过校验"
+            if (attemptResult.status === "rejected") lastFailureReason = attemptResult.reason || "令牌没通过校验"
           }
           await sleep(intervalMs)
         }

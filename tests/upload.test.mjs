@@ -84,6 +84,52 @@ test("秒传：只 create，不 PUT 也不 complete", async () => {
   assert.deepEqual(callDescriptions, ["POST /hcy/file/create"])
 })
 
+test("complete 失败：不静默吞也不写成功缓存，恢复后重新上传成功", async () => {
+  const completeFailureToken = basicToken({ secret: "uploadCompleteFail" })
+  const completeFailureBuffer = Buffer.from("complete-failure-content")
+  fakeUpstream.setUploadRapid(false)
+  fakeUpstream.setCompleteDown(true)
+  try {
+    const uploadCountBefore = fakeUpstream.uploads().length
+    await assert.rejects(
+      () => uploadToCloud({ authorization: completeFailureToken, buffer: completeFailureBuffer, mime: "text/plain" }),
+      /文件上传完成确认失败/,
+    )
+    const failedCallDescriptions = fakeUpstream
+      .uploads()
+      .slice(uploadCountBefore)
+      .map((requestRecord) => `${requestRecord.method} ${requestRecord.path}`)
+    assert.ok(failedCallDescriptions.includes("POST /hcy/file/complete"))
+
+    fakeUpstream.setCompleteDown(false)
+    const uploadCountBeforeRetry = fakeUpstream.uploads().length
+    const recoveredUpload = await uploadToCloud({
+      authorization: completeFailureToken,
+      buffer: completeFailureBuffer,
+      mime: "text/plain",
+    })
+    assert.equal(recoveredUpload.fileId, "f-test-1")
+    assert.equal(recoveredUpload.rapid, false, "失败没有写缓存，恢复后要重新三步上传")
+    const retriedCallDescriptions = fakeUpstream
+      .uploads()
+      .slice(uploadCountBeforeRetry)
+      .map((requestRecord) => `${requestRecord.method} ${requestRecord.path}`)
+    assert.ok(retriedCallDescriptions.includes("POST /hcy/file/create"))
+    assert.ok(retriedCallDescriptions.includes("POST /hcy/file/complete"))
+
+    const uploadCountAfterRecovery = fakeUpstream.uploads().length
+    const cachedUpload = await uploadToCloud({
+      authorization: completeFailureToken,
+      buffer: completeFailureBuffer,
+      mime: "text/plain",
+    })
+    assert.equal(cachedUpload.rapid, true)
+    assert.equal(fakeUpstream.uploads().length, uploadCountAfterRecovery)
+  } finally {
+    fakeUpstream.setCompleteDown(false)
+  }
+})
+
 test("端到端：图片消息 → 上传 → 对话请求里挂 attachmentTypeList:[3]", async () => {
   const imageMessageToken = basicToken({ secret: "uploadImageMessage" })
   fakeUpstream.setUploadRapid(false)
@@ -257,11 +303,42 @@ test("附件 URL 拒绝内网", async () => {
   assert.equal(calls, 0)
 })
 
+test("附件 URL 拒绝回环、未指定地址与 IPv4 映射地址", async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    return new Response("x")
+  }
+  for (const blockedUrl of [
+    "http://localhost/a.png",
+    "http://localhost./a.png",
+    "http://127.0.0.1:3425/a.png",
+    "http://127.1.2.3/a.png",
+    "http://[::1]:3425/a.png",
+    "http://0.0.0.0/a.png",
+    "http://[::]/a.png",
+    "http://[::ffff:127.0.0.1]/a.png",
+  ]) {
+    await assert.rejects(() => readAttachmentSource(blockedUrl, { fetchImpl }), /内网|本机/, blockedUrl)
+  }
+  assert.equal(calls, 0)
+})
+
 test("附件重定向到内网被拒绝", async () => {
   let calls = 0
   const fetchImpl = async () => {
     calls += 1
     return new Response(null, { status: 302, headers: { location: "http://10.0.0.1/a.png" } })
+  }
+  await assert.rejects(() => readAttachmentSource("https://example.com/a.png", { fetchImpl }), /内网|本机/)
+  assert.equal(calls, 1)
+})
+
+test("附件重定向到回环被拒绝", async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    return new Response(null, { status: 302, headers: { location: "http://127.0.0.1:3425/a.png" } })
   }
   await assert.rejects(() => readAttachmentSource("https://example.com/a.png", { fetchImpl }), /内网|本机/)
   assert.equal(calls, 1)

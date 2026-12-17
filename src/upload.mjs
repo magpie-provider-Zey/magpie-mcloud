@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 
 import { postJson } from "./api.mjs"
+import { redactText } from "./redact.mjs"
 
 export function personalBase() {
   return (process.env.MCLOUD_PERSONAL_BASE || "https://personal-kd-njs.yun.139.com").replace(/\/+$/, "")
@@ -135,7 +136,7 @@ async function uploadBufferToCloud({
     })
     if (!putResponse.ok) {
       const putErrorText = await putResponse.text().catch(() => "")
-      throw new Error(`文件内容上传失败：HTTP ${putResponse.status} ${putErrorText.slice(0, 120)}`)
+      throw new Error(`文件内容上传失败：HTTP ${putResponse.status} ${redactText(putErrorText).slice(0, 120)}`)
     }
     if (!fileId) fileId = String(uploadPart.fileId || "")
   }
@@ -143,13 +144,17 @@ async function uploadBufferToCloud({
   if (!fileId) throw new Error("上传接口没给 fileId")
 
   if (!rapidUpload) {
-    await postJson(`${personalBase()}/hcy/file/complete`, {
-      authorization,
-      version: "v1",
-      fetchImpl,
-      signal,
-      body: { fileId, uploadId, contentHash, contentHashAlgorithm: "sha256", size: fileSize },
-    }).catch(() => {})
+    try {
+      await postJson(`${personalBase()}/hcy/file/complete`, {
+        authorization,
+        version: "v1",
+        fetchImpl,
+        signal,
+        body: { fileId, uploadId, contentHash, contentHashAlgorithm: "sha256", size: fileSize },
+      })
+    } catch (completeFailure) {
+      throw new Error(`文件上传完成确认失败：${redactText(String(completeFailure?.message || completeFailure)).slice(0, 300)}`)
+    }
   }
 
   const uploadResult = { fileId, name: fileName, size: fileSize, rapid: rapidUpload }
@@ -320,15 +325,16 @@ const ATTACHMENT_TIMEOUT_MS = 30_000
 const ATTACHMENT_MAX_REDIRECTS = 3
 
 function isPrivateAttachmentHost(hostname) {
-  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "")
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
   if (!host) return true
-  if (host === "localhost" || host === "::1" || /^127\./.test(host)) return false
+  if (host === "localhost" || host === "::" || host === "::1") return true
+  if (/^127\./.test(host) || host.startsWith("::ffff:")) return true
   if (/\.(local|internal|lan|home)$/.test(host)) return true
   if (/^(fc|fd|fe80):/i.test(host)) return true
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
   if (!ipv4) return false
   const [first, second] = [Number(ipv4[1]), Number(ipv4[2])]
-  return first === 0 || first === 10 || (first === 169 && second === 254) ||
+  return first === 0 || first === 10 || first === 127 || (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
 }
 

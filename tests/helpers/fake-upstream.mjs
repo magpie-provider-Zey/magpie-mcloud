@@ -76,6 +76,7 @@ export async function startFakeUpstream(opts = {}) {
   let configGetDown = false
   let rapidUploadEnabled = false
   let uploadDown = false
+  let completeDown = false
   let memberList = opts.members || []
   const server = http.createServer(async (requestObject, responseObject) => {
     if (requestObject.method === "OPTIONS") {
@@ -113,6 +114,10 @@ export async function startFakeUpstream(opts = {}) {
       return responseObject.end(JSON.stringify({ success: true, data: fileCreateData }))
     }
     if (path === "/hcy/file/complete") {
+      if (completeDown) {
+        responseObject.writeHead(500, { "content-type": "application/json" })
+        return responseObject.end(JSON.stringify({ success: false, message: "complete 暂时不可用" }))
+      }
       responseObject.writeHead(200, { "content-type": "application/json" })
       return responseObject.end(JSON.stringify({ success: true, data: { fileId: "f-test-1" } }))
     }
@@ -170,6 +175,10 @@ export async function startFakeUpstream(opts = {}) {
               ...modelItem,
               modelCode: modelItem.modelCode || modelItem.modelType,
             })),
+            imageModelInfoList: [
+              { modelCode: "Seedream-5.0-flash", modelName: "Seedream-5.0-flash", enabled: true },
+              { modelCode: "Wan2.7-Image", modelName: "Wan2.7-Image", enabled: true },
+            ],
             modelThinkingStatus: true,
             networkSearchStatus: false,
           },
@@ -207,6 +216,9 @@ export async function startFakeUpstream(opts = {}) {
     },
     setUploadDown: (downFlagValue) => {
       uploadDown = !!downFlagValue
+    },
+    setCompleteDown: (downFlagValue) => {
+      completeDown = !!downFlagValue
     },
     setMembers: (nextMemberList) => {
       memberList = nextMemberList || []

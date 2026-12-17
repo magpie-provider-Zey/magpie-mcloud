@@ -11,6 +11,7 @@
     "tools/",
     "docs/",
     "README.md",
+    "NOTICE.md",
     "LICENSE"
   ],
   "keywords": [
@@ -49,6 +50,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/baijiu666/magpie-mCloud.git"
+    "url": "git+https://github.com/magpie-provider-Zey/magpie-mcloud.git"
   }
 }

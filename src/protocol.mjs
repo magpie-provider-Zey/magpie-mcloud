@@ -1,5 +1,6 @@
 export const OVER_LIMIT_CODE = "10030301"
 export const AUTH_CODE = "01000002"
+export const AUTH_CODE_NO_VERSION = "01000005"
 export const MODEL_UNAVAILABLE_CODE = "01000001"
 export const PERMISSION_CODE = "05050006"
 
@@ -194,30 +195,134 @@ export function appendDelta(previousText, deltaChunk) {
   return `${previousText || ""}${deltaText}`
 }
 
-export async function readSse(body, onPayload) {
+function payloadLooksComplete(payload) {
+  const trimmedPayload = String(payload ?? "").trim()
+  if (!trimmedPayload) return false
+  if (trimmedPayload === "[DONE]") return true
+  if (!trimmedPayload.startsWith("{") && !trimmedPayload.startsWith("[")) return true
+  try {
+    JSON.parse(trimmedPayload)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function streamTimeoutError(timeoutMs) {
+  const timeoutSeconds = Math.max(1, Math.round(Number(timeoutMs) / 1000))
+  const timeoutError = new Error(`上游流式响应 ${timeoutSeconds} 秒没有新数据`)
+  timeoutError.name = "TimeoutError"
+  timeoutError.status = 504
+  return timeoutError
+}
+
+export async function readSse(body, onPayload, { idleTimeoutMs = 0, firstPacketTimeoutMs = 0, signal } = {}) {
   if (!body) return
   const reader = body.getReader()
   const textDecoder = new TextDecoder()
   let lineBuffer = ""
+  let pendingDataLines = []
+  let sawAnyPayload = false
+  let stopped = false
+
+  const dispatchPayload = (payload) => {
+    if (stopped) return
+    sawAnyPayload = true
+    const callbackResult = onPayload(payload)
+    if (payload === "[DONE]" || callbackResult === true) stopped = true
+  }
+  const flushPendingData = () => {
+    if (!pendingDataLines.length) return
+    const combinedPayload = pendingDataLines.join("\n")
+    pendingDataLines = []
+    dispatchPayload(combinedPayload)
+  }
   const handleLine = (line) => {
     const trimmedLine = line.trim()
+    if (!trimmedLine) {
+      flushPendingData()
+      return
+    }
     if (
-      !trimmedLine ||
       trimmedLine.startsWith(":") ||
       trimmedLine.startsWith("event:") ||
       trimmedLine.startsWith("id:") ||
       trimmedLine.startsWith("retry:")
     )
       return
-    onPayload(trimmedLine.startsWith("data:") ? trimmedLine.slice(5).trim() : trimmedLine)
+    if (trimmedLine.startsWith("data:")) {
+      const dataPayload = trimmedLine.slice(5).trim()
+      if (!dataPayload && !pendingDataLines.length) return
+      pendingDataLines.push(dataPayload)
+      const combinedPayload = pendingDataLines.join("\n")
+      if (payloadLooksComplete(combinedPayload)) {
+        pendingDataLines = []
+        dispatchPayload(combinedPayload)
+      }
+      return
+    }
+    flushPendingData()
+    dispatchPayload(trimmedLine)
   }
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    lineBuffer += textDecoder.decode(value, { stream: true })
-    const lines = lineBuffer.split(/\r?\n/)
-    lineBuffer = lines.pop() ?? ""
-    for (const line of lines) handleLine(line)
+  const readWithTimeout = () => {
+    const timeoutValue = Number(sawAnyPayload ? idleTimeoutMs : firstPacketTimeoutMs || idleTimeoutMs) || 0
+    if (timeoutValue <= 0 && !signal) return reader.read()
+    return new Promise((resolveRead, rejectRead) => {
+      let settledRead = false
+      const finishRead = (completeRead, readResult) => {
+        if (settledRead) return
+        settledRead = true
+        if (timeoutTimer) clearTimeout(timeoutTimer)
+        signal?.removeEventListener?.("abort", onAbort)
+        if (completeRead) resolveRead(readResult)
+        else rejectRead(readResult)
+      }
+      const timeoutTimer =
+        timeoutValue > 0 ? setTimeout(() => finishRead(false, streamTimeoutError(timeoutValue)), timeoutValue) : null
+      const onAbort = () => finishRead(false, signal.reason || new DOMException("The operation was aborted", "AbortError"))
+      if (signal) {
+        if (signal.aborted) {
+          onAbort()
+          return
+        }
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+      reader.read().then(
+        (readResult) => finishRead(true, readResult),
+        (readError) => finishRead(false, readError),
+      )
+    })
   }
-  if (lineBuffer.trim()) handleLine(lineBuffer)
+
+  try {
+    for (;;) {
+      if (stopped) break
+      const { done, value } = await readWithTimeout()
+      if (done) {
+        if (lineBuffer.trim()) handleLine(lineBuffer)
+        flushPendingData()
+        break
+      }
+      lineBuffer += textDecoder.decode(value, { stream: true })
+      const lines = lineBuffer.split(/\r?\n/)
+      lineBuffer = lines.pop() ?? ""
+      for (const line of lines) {
+        handleLine(line)
+        if (stopped) break
+      }
+    }
+    if (!stopped && lineBuffer.trim()) handleLine(lineBuffer)
+    if (!stopped) flushPendingData()
+  } catch (readFailure) {
+    try {
+      await reader.cancel(readFailure)
+    } catch {}
+    throw readFailure
+  } finally {
+    if (stopped) {
+      try {
+        await reader.cancel()
+      } catch {}
+    }
+  }
 }

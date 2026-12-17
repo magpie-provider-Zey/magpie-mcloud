@@ -547,3 +547,67 @@ test("多个工具调用里有一个未知工具：回灌一次，仍失败就�
   assert.match(turnResult.error, /rm_rf/)
   assert.equal(turnResult.toolCalls.length, 0, "有拒绝项时不返回部分工具调用")
 })
+
+test("已流式输出正文后工具调用被拒：不再重试，正文只出现一次", async () => {
+  const toolDeclarations = [
+    {
+      type: "function",
+      function: {
+        name: "read",
+        description: "读文件",
+        parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      },
+    },
+  ]
+  let requestCount = 0
+  const bodyText = "已经流式输出的正文".repeat(15)
+  sse((requestBody, _requestObject, responseObject) => {
+    requestCount++
+    responseObject.write(frame(bodyText))
+    responseObject.write(frame(toolCallMarker(requestBody, '{"name":"read","arguments":{"path":"a"}}', { id: "wrong-request-id" })))
+    responseObject.write(stopFrame())
+  })
+  const deltaTexts = []
+  const turnResult = await runTurn({
+    authorization: TOKEN,
+    userId: "u1",
+    messages: USER_MESSAGES,
+    tools: toolDeclarations,
+    onDelta: (deltaText) => deltaTexts.push(deltaText),
+  })
+  assert.equal(requestCount, 1, "已流式输出后不能再重试，否则正文重复")
+  assert.equal(deltaTexts.join("").length, bodyText.length, "正文只能流给客户端一次")
+  assert.match(turnResult.error, /工具调用被拒绝/)
+  assert.match(turnResult.error, /request_id/)
+})
+
+test("已流式输出思考后工具调用被拒：不再重试，思考不重复", async () => {
+  const toolDeclarations = [
+    {
+      type: "function",
+      function: {
+        name: "read",
+        description: "读文件",
+        parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      },
+    },
+  ]
+  let requestCount = 0
+  sse((requestBody, _requestObject, responseObject) => {
+    requestCount++
+    responseObject.write(frame("", { reasoningContent: "先想一想再调用" }))
+    responseObject.write(frame(toolCallMarker(requestBody, '{"name":"read","arguments":{"path":"a"}}', { id: "wrong-request-id" })))
+    responseObject.write(stopFrame())
+  })
+  const reasoningTexts = []
+  const turnResult = await runTurn({
+    authorization: TOKEN,
+    userId: "u1",
+    messages: USER_MESSAGES,
+    tools: toolDeclarations,
+    onReasoning: (reasoningText) => reasoningTexts.push(reasoningText),
+  })
+  assert.equal(requestCount, 1, "已流式输出思考后不能再重试")
+  assert.equal(reasoningTexts.join(""), "先想一想再调用")
+  assert.match(turnResult.error, /工具调用被拒绝/)
+})

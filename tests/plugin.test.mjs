@@ -20,6 +20,21 @@ process.env.MCLOUD_USER_BASE = fakeUpstream.url
 process.env.MCLOUD_BENEFIT_BASE = fakeUpstream.url
 process.env.MCLOUD_PERSONAL_BASE = fakeUpstream.url
 
+const PUBLIC_ASSET_BASE = "https://assets.example.test"
+const realFetch = globalThis.fetch
+globalThis.fetch = (requestInput, init) => {
+  const requestUrl =
+    typeof requestInput === "string"
+      ? requestInput
+      : requestInput instanceof URL
+        ? requestInput.toString()
+        : (requestInput?.url ?? "")
+  if (requestUrl.startsWith(PUBLIC_ASSET_BASE)) {
+    return realFetch(requestUrl.replace(PUBLIC_ASSET_BASE, fakeUpstream.url), init)
+  }
+  return realFetch(requestInput, init)
+}
+
 const { LingxiPlugin } = await import("../index.mjs")
 const hooks = await LingxiPlugin({})
 
@@ -300,6 +315,7 @@ test("端到端：没有令牌 → 401，不打上游", async () => {
     body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
   })
   assert.equal(fetchResponse.status, 401)
+  assert.equal(fetchResponse.headers.get("x-magpie-sign-in"), "expired")
   assert.equal((await fetchResponse.json()).error.code, "sign_in_required")
   assert.equal(
     fakeUpstream.requests.length,
@@ -315,6 +331,11 @@ test("端到端：/models 路由给不认识 magpie 的客户端用", async () =
   const responseBody = await fetchResponse.json()
   assert.equal(responseBody.object, "list")
   assert.ok(responseBody.data.some((modelEntry) => modelEntry.id === "blian_qwen38_max"))
+  assert.ok(responseBody.data.some((modelEntry) => modelEntry.id === "Seedream-5.0-flash-image"), "图片模型用目录 id")
+  assert.ok(responseBody.data.some((modelEntry) => modelEntry.id === "Wan2.7-Image"))
+  assert.ok(!responseBody.data.some((modelEntry) => modelEntry.id === "Seedream-5.0-flash"), "不再输出原始 code")
+  const seedreamEntry = responseBody.data.find((modelEntry) => modelEntry.id === "Seedream-5.0-flash-image")
+  assert.equal(seedreamEntry.api_id, "Seedream-5.0-flash")
 })
 
 test("端到端：不支持的端点 → 501", async () => {
@@ -437,7 +458,7 @@ test("images/generations：生成后立即下载，返回 b64_json 不依赖签�
         success: true,
         data: {
           flowResult: {
-            fileList: [{ fileId: "f1", category: "image", content: `${fakeUpstream.url}/img/red.png` }],
+            fileList: [{ fileId: "f1", category: "image", content: `${PUBLIC_ASSET_BASE}/img/red.png` }],
           },
         },
       })}\n\n`,
@@ -459,7 +480,7 @@ test("images/generations：生成后立即下载，返回 b64_json 不依赖签�
   assert.equal(responseBody.data[0].url, undefined, "不再给会过期的签名 URL")
 })
 
-test("images/generations：目录别名与真实上游 id 都解析，回复真实模型名", async () => {
+test("images/generations：目录别名与真实上游 id 都解析，回复上游实际模型名", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(
@@ -467,7 +488,8 @@ test("images/generations：目录别名与真实上游 id 都解析，回复真�
         success: true,
         data: {
           flowResult: {
-            fileList: [{ fileId: "f1", category: "image", content: `${fakeUpstream.url}/img/red.png` }],
+            modelType: "Seedream-5.0-flash",
+            fileList: [{ fileId: "f1", category: "image", content: `${PUBLIC_ASSET_BASE}/img/red.png` }],
           },
         },
       })}\n\n`,
@@ -593,7 +615,7 @@ test("视觉：公网图片 URL 会被下载并上传，不再只发 [图片] �
           role: "user",
           content: [
             { type: "text", text: "这是什么颜色" },
-            { type: "image_url", image_url: { url: `${fakeUpstream.url}/img/red.png` } },
+            { type: "image_url", image_url: { url: `${PUBLIC_ASSET_BASE}/img/red.png` } },
           ],
         },
       ],
@@ -757,7 +779,7 @@ test("视觉：图片 URL 下载失败 → 400，带下载失败原文", async (
           role: "user",
           content: [
             { type: "text", text: "这是什么" },
-            { type: "image_url", image_url: { url: `${fakeUpstream.url}/img/missing.png` } },
+            { type: "image_url", image_url: { url: `${PUBLIC_ASSET_BASE}/img/missing.png` } },
           ],
         },
       ],
@@ -866,4 +888,64 @@ test("chat 里要求画图（流式）：润色文案不流出去，只流图片
     .map((sseLine) => JSON.parse(sseLine.slice(6)))
   const streamedText = sseEvents.map((sseEvent) => sseEvent.choices?.[0]?.delta?.content || "").join("")
   assert.equal(streamedText, "![图片](https://example.test/dog.jpg)")
+})
+
+test("chat：model 带 mcloud/ 前缀时按目录解析并正常回答", async () => {
+  fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
+    responseObject.writeHead(200, { "content-type": "text/event-stream" })
+    responseObject.write(frame("带前缀也能用", { finishReason: "stop" }))
+    responseObject.end()
+  })
+  const loader = await loaderFor(basicToken({ phone: "13500135010", secret: "prefix0001" }))
+  const fetchResponse = await loader.fetch(`${loader.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "mcloud/huoshan_deepseek_v4_1_flash", stream: false, messages: [{ role: "user", content: "hi" }] }),
+  })
+  assert.equal(fetchResponse.status, 200)
+  const responseBody = await fetchResponse.json()
+  assert.equal(responseBody.choices[0].message.content, "带前缀也能用")
+
+  const imageModelResponse = await loader.fetch(`${loader.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "mcloud/Seedream-5.0-flash-image", stream: false, messages: [{ role: "user", content: "hi" }] }),
+  })
+  assert.equal(imageModelResponse.status, 400)
+  assert.match((await imageModelResponse.json()).error.message, /图片生成模型/)
+})
+
+test("粘贴令牌：写入宿主账号库成功时调用 client.auth.set 并返回 success", async () => {
+  let savedPayload = null
+  const recordingClient = {
+    auth: {
+      set: async (payloadValue) => {
+        savedPayload = payloadValue
+      },
+    },
+  }
+  const recordingPlugin = await LingxiPlugin({ client: recordingClient })
+  const pasteMethod = recordingPlugin.auth.methods.find((methodEntry) => methodEntry.label === "粘贴令牌")
+  const authorizationStart = await pasteMethod.authorize()
+  const successResult = await authorizationStart.callback(TOKEN)
+  assert.equal(successResult.type, "success")
+  assert.equal(savedPayload.path.id, "mcloud")
+  assert.equal(savedPayload.body.access, TOKEN)
+})
+
+test("粘贴令牌：写入宿主账号库失败时明确返回 failed 与中文原因", async () => {
+  const failingClient = {
+    auth: {
+      set: async () => {
+        throw new Error("account store read-only")
+      },
+    },
+  }
+  const failingPlugin = await LingxiPlugin({ client: failingClient })
+  const pasteMethod = failingPlugin.auth.methods.find((methodEntry) => methodEntry.label === "粘贴令牌")
+  const authorizationStart = await pasteMethod.authorize()
+  const failedResult = await authorizationStart.callback(TOKEN)
+  assert.equal(failedResult.type, "failed")
+  assert.match(failedResult.error, /账号库/)
+  assert.match(failedResult.error, /account store read-only/)
 })

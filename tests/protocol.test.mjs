@@ -73,3 +73,94 @@ test("readSse 跨包切帧、丢心跳", async () => {
   await readSse(responseBody, (ssePayload) => receivedPayloads.push(ssePayload))
   assert.deepEqual(receivedPayloads, ['{"a":1}', '{"b":2}', "[DONE]"])
 })
+
+test("readSse：多行 data: 拼成一个 JSON 负载", async () => {
+  const textEncoder = new TextEncoder()
+  const responseBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(textEncoder.encode('data: {"a":\ndata: 1}\n\n'))
+      controller.close()
+    },
+  })
+  const receivedPayloads = []
+  await readSse(responseBody, (ssePayload) => receivedPayloads.push(ssePayload))
+  assert.equal(receivedPayloads.length, 1)
+  assert.deepEqual(JSON.parse(receivedPayloads[0]), { a: 1 })
+})
+
+test("readSse：[DONE] 之后立刻停止并取消 reader，不等连接关闭", async () => {
+  const textEncoder = new TextEncoder()
+  let cancelCalled = false
+  const responseBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(textEncoder.encode('data: [DONE]\n\ndata: {"after":1}\n\n'))
+    },
+    cancel() {
+      cancelCalled = true
+    },
+  })
+  const receivedPayloads = []
+  await readSse(responseBody, (ssePayload) => receivedPayloads.push(ssePayload))
+  assert.deepEqual(receivedPayloads, ["[DONE]"])
+  assert.equal(cancelCalled, true)
+})
+
+test("readSse：回调返回 true（frame.done）后停止并取消 reader", async () => {
+  const textEncoder = new TextEncoder()
+  let cancelCalled = false
+  const responseBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(textEncoder.encode('data: {"n":1}\n\ndata: {"n":2}\n\n'))
+    },
+    cancel() {
+      cancelCalled = true
+    },
+  })
+  const receivedPayloads = []
+  await readSse(responseBody, (ssePayload) => {
+    receivedPayloads.push(ssePayload)
+    return ssePayload.includes('"n":1')
+  })
+  assert.deepEqual(receivedPayloads, ['{"n":1}'])
+  assert.equal(cancelCalled, true)
+})
+
+test("readSse：空闲超时抛 504 TimeoutError 并取消 reader", async () => {
+  const textEncoder = new TextEncoder()
+  let cancelCalled = false
+  const responseBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(textEncoder.encode('data: {"a":1}\n\n'))
+    },
+    cancel() {
+      cancelCalled = true
+    },
+  })
+  const caughtError = await readSse(responseBody, () => {}, { idleTimeoutMs: 30 }).then(
+    () => null,
+    (error) => error,
+  )
+  assert.equal(caughtError?.name, "TimeoutError")
+  assert.equal(caughtError?.status, 504)
+  assert.match(caughtError?.message, /没有新数据/)
+  assert.equal(cancelCalled, true)
+})
+
+test("readSse：首包超时先触发，不等空闲超时", async () => {
+  let cancelCalled = false
+  const silentBody = new ReadableStream({
+    cancel() {
+      cancelCalled = true
+    },
+  })
+  const startAt = Date.now()
+  const caughtError = await readSse(silentBody, () => {}, { firstPacketTimeoutMs: 30, idleTimeoutMs: 5_000 }).then(
+    () => null,
+    (error) => error,
+  )
+  const elapsedMs = Date.now() - startAt
+  assert.equal(caughtError?.name, "TimeoutError")
+  assert.ok(elapsedMs < 500, `首包超时应很快触发，实际 ${elapsedMs}ms`)
+  assert.match(caughtError?.message, /没有新数据/)
+  assert.equal(cancelCalled, true)
+})

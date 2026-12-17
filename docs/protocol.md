@@ -37,6 +37,8 @@
 
 请求体没有模型字段。模型是账号级状态，改模型调 `POST /api/adapter/assistant/agent/config/set {agentModelCode}`。
 
+OpenAI 兼容参数 `max_tokens`、`temperature`、`top_p`、`stop`、`response_format` 均被忽略；聊天与图片生成按上游默认行为执行。
+
 ### 长度与耗时
 
 `dialogue` 的字符上限等于 `maxInputLength`，超了返回 HTTP 200 + 帧 `code 10030301`。实测（2026-12-05）：DeepSeek-V4.1-Flash 39500 通过、40000 拒；九天 8555 通过、12034 拒；Qwen3.8-Max 45000 通过。`prompt` 不校验：13 个模型 45000 字符全部正常，840000 字符也正常。
@@ -50,6 +52,9 @@
 ## 四、响应
 
 每行一个 `data: {…}`。`flowResult.outContent` 与 `reasoningContent` 是**增量**，拼接才是全文（实测 60 帧拼出完整回答，见 `captures/chat-text.sse`）。收尾看 `finishReason:"stop"` 或 `isTypeWriteEnd`。
+
+流式收尾与超时：`readSse` 支持多行 `data:` 拼接；收到 `finishReason:"stop"` / `isTypeWriteEnd` 或 `data: [DONE]` 后立即停止读取并取消上游 reader，不等连接关闭。默认首包 60 秒、空闲 120 秒超时（超时 504 `upstream_timeout`），不再有 300 秒整请求硬上限。
+响应 `model` 回显规则：仅当 `flowResult.modelType` 与请求等价（目录 id / code / 显示名）时回显请求的 magpie model id；真实换模型或未知值原样透传上游实际值；流式 delta 帧、收尾帧与非流式同一规则。思考内容同时写 `reasoning_content` 与 `reasoning`。
 
 | 字段 | 含义 | 来源 |
 |---|---|---|
@@ -88,13 +93,17 @@
 
 | 情况 | 上游响应 |
 |---|---|
-| 令牌不认 | 带版本头：HTTP 406 + `01000002`；不带：HTTP 200 + `01000005` |
+| 令牌不认 | 带版本头：HTTP 406 + `01000002`；不带：HTTP 200 + `01000005`（两者都按 401 `session_expired` 处理） |
 | `01000001` | 参数错误（模型不在白名单、附件参数不合法都可能）。文案点名模型才按 404 处理，否则按 400 |
 | 输入超长 | HTTP 200 + 帧 `10030301` |
 | 无权限 | HTTP 200 + `05050006` |
 | 方法不对 | HTTP 405 + `Allow: POST` |
 
 `flowResult.errorMessage` 正常时是「请求成功」，只有失败文案才当错误。
+
+登录失效：所有 401（`01000002` / `01000005` / 本地过期）响应都带 `X-Magpie-Sign-In: expired`。
+限流：429 读取并透传 `Retry-After`（秒数或 HTTP 日期，统一换算剩余秒）与 `x-ratelimit-*`，按账号记冷却（默认 60 秒、封顶 30 分钟，超大值不原地等待）；冷却期内该账号返回 429 `account_cooldown` 且不发上游；402 冷却 30 分钟，风控 403 冷却 10 分钟。
+403 分三档：`risk_control`（风控拦截）、`content_filtered`（内容审核）、`permission_denied`（无权限），各附中文提示；`AbortError` 映射 499 `request_aborted`；错误文案与 body 摘要经 `src/redact.mjs` 脱敏。
 
 ## 五、附件与视觉
 
@@ -160,8 +169,8 @@
 | 项 | 结论 | 来源 |
 |---|---|---|
 | 真实 id / 名称 | `modelCode` / `description` | 接口字段 |
-| 生图模型目录 id | `kind=image` 且 id 不含 `image`（大小写不敏感）时目录键/id 加 `-image` 后缀，如 `Seedream-5.0-flash` → `Seedream-5.0-flash-image`；`api.id` / `apiId` 保留上游真实 id；名称不变；`fallbackModels()` 与 `fromAccountConfig()` 同一规则 | 宿主 DrawsID 路由要求（含 `image`） |
-| 生图请求模型解析 | `/v1/images/generations` 同时接受目录别名与真实 `api.id`（可带 `mcloud/` 前缀）；回复 `model` 给真实上游 id；上游请求体无模型字段（见三），不新增未核实字段 | 既有证据 + 新路由契约 |
+| 生图模型目录 id | `kind=image` 且 id 不含 `image`（大小写不敏感）时目录键/id 加 `-image` 后缀，如 `Seedream-5.0-flash` → `Seedream-5.0-flash-image`；`api.id` / `apiId` 保留上游真实 id；名称不变；`fallbackModels()` 与 `fromAccountConfig()` 同一规则，`provider.models` 与 `/v1/models` 都用这个目录 id | 宿主 DrawsID 路由要求（含 `image`） |
+| 生图请求模型解析 | `/v1/images/generations` 接受已实测可路由的账号默认生图模型别名（`Seedream-5.0-flash-image`、`mcloud/Seedream-5.0-flash-image`、`Seedream-5.0-flash`）；上游请求体无模型字段（见三），固定走账号默认生图模型。`Wan2.7-Image` 等未验证可路由的图片模型返回 501 `not_implemented`，不发上游；响应 `model` 只写上游 `flowResult.modelType`，上游没报就不写（不再回显请求模型） | 真机复测（Seedream）+ 代码审查 |
 | `limit.context` | `maxInputLength`（Qwen 系 800000，DeepSeek/GLM/豆包 40000，九天 9000） | 接口字段 |
 | `limit.output` | 32768 | 实测下界：DeepSeek-V4.1-Flash 单轮输出 133346 字符、`finishReason:"stop"`（2026-12-13），约 33k token |
 | `capabilities.toolcall` | 按模型实测 | 实测（2026-12-13，见 `reconcile.md`） |
@@ -232,7 +241,7 @@
 |---|---|
 | 流式对话、思考内容 | 已实现，真实账号实测 |
 | 工具调用（提示词模拟） | 已实现，真实账号实测；本轮补一次性 `request_id` 与历史标签转义契约（单元测试覆盖） |
-| 图片生成 `/v1/images/generations` | 已实现，真实账号实测（Seedream 返回 2 张，按 `n` 截取）；目录别名与真实 id 都可解析 |
+| 图片生成 `/v1/images/generations` | 已实现，真实账号实测（Seedream 返回 2 张，按 `n` 截取）；当前仅 `Seedream-5.0-flash` 实测可路由，`Wan2.7-Image` 等未验证模型返回 501；响应 `model` 只报上游 `modelType` |
 | `chat` 里要求画图 | 已实现两段式，真实账号实测 |
 | 视觉（data URI / 公网 URL） | 已实现，真实账号实测；工具结果图片迁移到工具结果后的 user 消息并上传附件 |
 | PDF / Word | 已实现，真实账号实测 |

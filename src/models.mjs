@@ -47,9 +47,16 @@ function rateOf(tokenRatio) {
   return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-function catalogIdOf(id, kind = "chat") {
+export function catalogIdOf(id, kind = "chat") {
   const code = String(id ?? "").trim()
   return kind === "image" && code && !code.toLowerCase().includes("image") ? `${code}-image` : code
+}
+
+export const VERIFIED_IMAGE_MODEL_IDS = Object.freeze(["Seedream-5.0-flash"])
+
+export function isVerifiedImageModel(modelId) {
+  const normalizedModelId = String(modelId ?? "").trim().replace(/^mcloud\//, "")
+  return VERIFIED_IMAGE_MODEL_IDS.includes(normalizedModelId)
 }
 
 export function apiModelIdOf(modelId, catalog = {}) {
@@ -59,6 +66,19 @@ export function apiModelIdOf(modelId, catalog = {}) {
     (entry) => entry?.id === raw || entry?.api?.id === raw || entry?.apiId === raw || entry?.name === raw,
   )
   return match ? (match.api?.id || match.apiId || match.id) : raw
+}
+
+export function echoedModelOf({ requestedModel, modelCode, displayName, upstreamModel } = {}) {
+  const requestedText = String(requestedModel ?? "").trim().replace(/^mcloud\//, "")
+  const upstreamText = String(upstreamModel ?? "").trim()
+  if (!upstreamText) return requestedText
+  if (!requestedText) return upstreamText
+  const equivalentValues = new Set()
+  for (const candidateValue of [requestedText, modelCode, displayName, modelCode ? catalogIdOf(modelCode, "chat") : ""]) {
+    const normalizedCandidate = String(candidateValue ?? "").trim()
+    if (normalizedCandidate) equivalentValues.add(normalizedCandidate)
+  }
+  return equivalentValues.has(upstreamText) ? requestedText : upstreamText
 }
 
 export function modelEntry({ id, name, apiId, supportsThinking = true, kind = "chat", rate, context, output }) {

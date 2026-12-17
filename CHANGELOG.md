@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## 0.1.25-local.20261217-r2 — 2026-12-17 第二轮深度打磨（本地补丁）
+
+改了什么：
+- 图片模型归属（P0）：`/v1/images/generations` 不再回显请求模型。只允许已实测可路由的账号默认生图模型别名；`Wan2.7-Image` 等未验证图片模型返回 501 `not_implemented` 且不发上游；响应 `model` 只写上游 `flowResult.modelType`，上游没报就不写。
+- 流式 model 回显（P0）：delta 帧、收尾 usage 帧与非流式统一走 `echoedModelOf`：仅当 `flowResult.modelType` 与请求等价（目录 id/code/显示名）时回显请求的 magpie model id；真实换模型或未知值透传上游实际值；按显示名请求时帧间一致。
+- 401 登录失效（P0）：`jsonError` 支持自定义 headers；所有 401（`01000002` / `01000005` / 本地过期 / 未登录）统一带 `X-Magpie-Sign-In: expired`。
+- 模型切换竞态（P0）：`src/account.mjs` 新增 `runWithAccountModel` 账号级读写闸门（决策互斥 + 在途轮次 + 排空等待 + 队列内二次检查）；冷启动同模型 N 路并发只切一次并并行执行，不同模型先排空在途轮次再切换，互不串味。
+- 错误与冷却（P1）：`UpstreamError` 保留响应头；429 读取/透传 `Retry-After`（秒数与 HTTP 日期均支持，超大值不原地等待）与 `x-ratelimit-*`；新增 `src/cooldown.mjs` 按账号哈希冷却（429 按 Retry-After、402 30 分钟、风控 403 10 分钟，封顶 30 分钟），冷却期内返回 429 `account_cooldown`；403 拆 `risk_control` / `content_filtered` / `permission_denied` 并附中文提示；`AbortError` 映射 499 `request_aborted`。
+- 脱敏（P1）：新增 `src/redact.mjs`（Basic/Bearer/JWT/Key/手机号/mobile 组合/字段名）；应用到错误文案、`UpstreamError.body`、上游响应摘要与登录失败原因。
+- 流式与超时（P1）：SSE 由 300 秒整请求硬上限改为首包 60 秒 + 空闲 120 秒超时；`readSse` 支持多行 `data:` 拼接，收到 `finishReason:stop` / `isTypeWriteEnd` / `[DONE]` 后立即停止并取消 reader；JSON 与 SSE 同时写 `reasoning_content` 与 `reasoning`。
+- 目录缓存（P1）：`ensureUserId` / `accountModels` 加 single-flight（按账号+令牌 SHA-256 哈希键，Map 不存明文令牌）与 last-good 快照（TTL 过期后上游失败先回旧目录并标 `stale`，失败不缓存）；缓存键哈希化。
+- 上传与登录（P1）：`upload.mjs` complete 失败不再吞错、不写成功缓存；CDP 登录新增 `createLoginCandidateGate` 候选去重与 2/4/8/15 秒退避（`waitForLogin` 使用）。
+- 文档：README 补模型表、文件对照、已知限制与验收命令；新增 `NOTICE.md`；更新 `docs/protocol.md` 与 `docs/parity.md`；`package.json.files` 加入 `NOTICE.md`。
+
+怎么验证：
+- `node --test`：262 项全部通过，0 失败，exit 0（新增覆盖：图片模型 501/如实 model、流式换模型/显示名/未知透传、reasoning 双写、401 头、429 Retry-After 与冷却、403 三分类、AbortError、脱敏、SSE 多行/停读/超时、single-flight/last-good/哈希键、模型闸门并发、complete 失败、CDP 候选退避）。
+- `node tools/check.mjs`：12 项全部通过，exit 0（含无注释、短名、错误码词表、文档行数上限）。
+- 改动与新增 `.mjs` 文件 `node --check` 全部 exit 0；补丁集在 `_upstream/mcloud-0.1.25` 临时副本上实测 `git apply --check`、apply 与 `reapply.ps1` 通过。
+- 证据档位：单元/端到端 mock + 静态审查；改后未重载插件。
+
+未验证：
+- 未执行 `magpie plugin off/on`、未重启网关、未发真实上游请求；运行中的 3425 是否加载新代码未验证。
+- 未在真实账号复测 `Wan2.7-Image` 501、真实 429/403 文案与冷却、`X-Magpie-Sign-In` 在宿主的实际效果、SSE 空闲超时与长流、`upload complete` 失败后的云盘清理行为。
+- 导出账号仍为明文下载（保留现状，仅确认+0600+ACL 提示），未做加密改造。
+- 上游 404 与 `plugins.json` 的 `autoUpdate` 状态未在本轮改动（需主会话决定）。
+
 ## 0.1.25 — 2026-12-16 工具结果图片迁移测试与真实复测
 
 - 修复 `src/tools.mjs` 两处过短局部变量名（`id` → `expectedRequestId`），`node tools/check.mjs` 全部通过。
