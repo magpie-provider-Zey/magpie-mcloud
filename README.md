@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.svg" width="112" alt="移动云盘灵犀">
+
 # 移动云盘 · 灵犀 for magpie
 
 ### 中国移动云盘「灵犀」接进 magpie：一条 Basic 令牌，流式对话、看图读文档、文生图和工具调用都走 HTTP。
