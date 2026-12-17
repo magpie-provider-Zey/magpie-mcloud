@@ -12,6 +12,7 @@ import {
   runAccountExclusive,
   runWithAccountModel,
 } from "../src/account.mjs"
+import { MODEL_TAG_MAX_LENGTH, fromAccountConfig } from "../src/models.mjs"
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } })
@@ -481,6 +482,151 @@ test("并发切换：等待排空期间同模型新请求并入当前模型，�
   assert.deepEqual(world.switchCalls, ["model-alpha", "model-beta"])
 })
 
+test("目录：config/get 失败不拖垮 agent/list 聊天白名单，不可路由图片模型不列", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r5-config-down-agent-ok"
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r5-1" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          agentList: [
+            {
+              agentId: "lingxi",
+              modelList: [
+                { modelCode: "chat-a", description: "Chat A", defaultMode: 1, maxInputLength: 10000 },
+                { modelCode: "chat-b", description: "Chat B", maxInputLength: 20000 },
+              ],
+            },
+          ],
+        },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({ success: false, message: "config down" }, 500)
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const models = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(models.map((modelItem) => modelItem.code), ["chat-a", "chat-b"])
+  assert.equal(models[0].current, true)
+})
+
+test("目录：agent/list.modelList 为空数组时回退 config/get.modelList，并过滤图片模型", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r5-agent-empty-config-fallback"
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r5-2" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({ success: true, data: { agentList: [{ agentId: "lingxi", modelList: [] }] } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          modelList: [{ modelCode: "config-chat", description: "Config Chat", defaultMode: 1, maxInputLength: 12000 }],
+          imageModelInfoList: [
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream", enabled: true },
+            { modelCode: "Wan2.7-Image", modelName: "Wan", enabled: true },
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream disabled", enabled: false },
+          ],
+        },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const models = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(models.map((modelItem) => modelItem.code), ["config-chat", "Seedream-5.0-flash"])
+  assert.equal(models.find((modelItem) => modelItem.code === "config-chat").current, true)
+})
+
+test("目录：agent/list 失败时使用 config/get，白名单条目都无效时回退原目录", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r5-agent-down-config-ok"
+  let agentListMode = "down"
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r5-3" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      if (agentListMode === "down") return jsonResponse({ success: false, message: "agent down" }, 500)
+      return jsonResponse({
+        success: true,
+        data: { agentList: [{ agentId: "lingxi", modelList: [{ description: "无 modelCode" }] }] },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          modelList: [{ modelCode: "fallback-chat", description: "Fallback", maxInputLength: 9000 }],
+          imageModelInfoList: [],
+        },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const firstModels = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(firstModels.map((modelItem) => modelItem.code), ["fallback-chat"])
+
+  for (const cacheKey of [...accountCacheMaps.configCache.keys()]) accountCacheMaps.configCache.delete(cacheKey)
+  agentListMode = "invalid-items"
+  const secondModels = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(secondModels.map((modelItem) => modelItem.code), ["fallback-chat"])
+})
+
+test("目录：两路都为空才报 502，鉴权失败优先抛出", async () => {
+  resetAccountCaches()
+  const emptyAuthorization = "Basic r5-empty-models"
+  const emptyFetch = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r5-empty" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({ success: true, data: { agentList: [{ agentId: "lingxi", modelList: [] }] } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({ success: true, data: { modelList: [], imageModelInfoList: [] } })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  let emptyFailure = null
+  await assert.rejects(
+    () => accountModels({ authorization: emptyAuthorization, fetchImpl: emptyFetch }),
+    (caughtError) => {
+      emptyFailure = caughtError
+      return /账号没有可用模型/.test(String(caughtError?.message))
+    },
+  )
+  assert.equal(emptyFailure?.status, 502)
+  assert.notEqual(emptyFailure?.allModelsDisabled, true)
+
+  const authAuthorization = "Basic r5-auth-failure"
+  const authFetch = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r5-auth" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({ success: true, data: { agentList: [{ agentId: "lingxi", modelList: [] }] } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({ success: false, code: "01000002", message: "鉴权失败" }, 406)
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  await assert.rejects(() => accountModels({ authorization: authAuthorization, fetchImpl: authFetch }), /鉴权失败/)
+})
+
 test("并发切换：排空等待被取消时返回 AbortError，不切换模型，在途继续", async () => {
   resetAccountCaches()
   const world = createModelWorld()
@@ -521,4 +667,277 @@ test("并发切换：排空等待被取消时返回 AbortError，不切换模型
   releaseAlpha()
   assert.equal(await alphaPromise, "model-alpha")
   assert.deepEqual(world.switchCalls, ["model-alpha"])
+})
+
+test("目录：accountModels 映射图片模型保留 tag，fromAccountConfig 裁剪到 16 字且代理对安全", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r6-image-tag-token"
+  const rawImageTag = " 超长原始标签超长原始标签超长标签😀 "
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r6-tag" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          agentList: [
+            {
+              agentId: "lingxi",
+              modelList: [{ modelCode: "chat-a", description: "Chat A", maxInputLength: 10000 }],
+            },
+          ],
+        },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          modelList: [],
+          imageModelInfoList: [
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream", enabled: true, tag: rawImageTag },
+          ],
+        },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const models = await accountModels({ authorization, fetchImpl })
+  const imageModel = models.find((modelItem) => modelItem.kind === "image")
+  assert.ok(imageModel)
+  assert.equal(imageModel.code, "Seedream-5.0-flash")
+  assert.equal(imageModel.tag, rawImageTag.trim())
+  const catalog = fromAccountConfig({ models })
+  const imageEntry = catalog["Seedream-5.0-flash-image"]
+  assert.ok(imageEntry)
+  assert.equal(imageEntry.limit, undefined)
+  assert.ok(imageEntry.tag)
+  assert.ok(imageEntry.tag.length <= MODEL_TAG_MAX_LENGTH)
+  assert.ok(imageEntry.tag.isWellFormed())
+  assert.ok(imageEntry.tag.startsWith("超长"))
+})
+
+test("目录：enabled/disabled/paid 布尔 trim/lower 与字段大小写兼容，禁用项过滤", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r6-boolean-field-token"
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r6-boolean" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          agentList: [
+            {
+              agentId: "lingxi",
+              modelList: [
+                { modelCode: "chat-disabled-bool", description: "Disabled Bool", enabled: false },
+                { modelCode: "chat-disabled-string", description: "Disabled String", Enabled: " FALSE ", paid: "FALSE" },
+                { modelCode: "chat-disabled-flag", description: "Disabled Flag", Disabled: " TRUE " },
+                { modelCode: "chat-disabled-enable", description: "Disabled Enable", enable: false },
+                { modelCode: "chat-disabled-enable-text", description: "Disabled Enable Text", " Enable ": " FALSE " },
+                { modelCode: "chat-enabled", description: "Enabled", Enabled: " TRUE ", PAID: " False " },
+                { modelCode: "chat-enabled-enable", description: "Enabled Enable", ENABLE: " TRUE " },
+                { modelCode: "chat-paid", description: "Paid", paid: "TRUE" },
+                { modelCode: "chat-free", description: "Free", Paid: " false " },
+                { modelCode: "chat-plain", description: "Plain", paid: null },
+              ],
+            },
+          ],
+        },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          modelList: [],
+          imageModelInfoList: [
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream bool off", enabled: "FALSE" },
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream flag off", Disabled: "TRUE" },
+            { modelCode: "Wan2.7-Image", modelName: "Wan", enabled: "true" },
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream on", ENABLED: " TRUE ", tag: " 视觉 " },
+          ],
+        },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const models = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(
+    models.map((modelItem) => modelItem.code),
+    ["chat-enabled", "chat-enabled-enable", "chat-paid", "chat-free", "chat-plain", "Seedream-5.0-flash"],
+  )
+  const modelByCode = Object.fromEntries(models.map((modelItem) => [modelItem.code, modelItem]))
+  assert.equal(modelByCode["chat-enabled"].paid, false)
+  assert.equal(modelByCode["chat-enabled-enable"].paid, undefined)
+  assert.equal(modelByCode["chat-paid"].paid, true)
+  assert.equal(modelByCode["chat-free"].paid, false)
+  assert.equal(modelByCode["chat-plain"].paid, undefined)
+  assert.equal(modelByCode["Seedream-5.0-flash"].kind, "image")
+  assert.equal(modelByCode["Seedream-5.0-flash"].tag, "视觉")
+})
+
+test("目录：过滤为空回退 config/get.modelList，回退保留禁用约束", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r6-fallback-filter-token"
+  let configModelList = [
+    { modelCode: "config-enabled", description: "Config Enabled", defaultMode: 1, maxInputLength: 12000, enabled: "TRUE" },
+    { modelCode: "config-disabled", description: "Config Disabled", maxInputLength: 12000, Enabled: " FALSE " },
+  ]
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r6-fallback" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      return jsonResponse({
+        success: true,
+        data: {
+          agentList: [
+            {
+              agentId: "lingxi",
+              modelList: [
+                { modelCode: "agent-disabled-bool", description: "Agent Off", enabled: false },
+                { modelCode: "agent-disabled-flag", description: "Agent Off Flag", Disabled: "true" },
+              ],
+            },
+          ],
+        },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      return jsonResponse({
+        success: true,
+        data: { modelList: configModelList, imageModelInfoList: [] },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const fallbackAccountModels = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(fallbackAccountModels.map((modelItem) => modelItem.code), ["config-enabled"])
+  assert.equal(fallbackAccountModels[0].current, true)
+
+  resetAccountCaches()
+  configModelList = [
+    { modelCode: "config-disabled-a", description: "Config Off A", enabled: "FALSE" },
+    { modelCode: "config-disabled-b", description: "Config Off B", Disabled: "TRUE" },
+  ]
+  await assert.rejects(() => accountModels({ authorization, fetchImpl }), /账号没有可用模型/)
+})
+
+test("目录：上游 200 全部禁用时不回退 last-good，部分故障回退保留本次禁用集合", async () => {
+  resetAccountCaches()
+  const authorization = "Basic r7-all-disabled-lastgood"
+  let upstreamMode = "healthy"
+  const fetchImpl = async (url) => {
+    const requestUrl = String(url)
+    if (requestUrl.includes("/user/getUser")) {
+      return jsonResponse({ success: true, data: { userDomainId: "u-r7-all-disabled" } })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/list")) {
+      if (upstreamMode === "partial-fault" || upstreamMode === "both-fault") {
+        return jsonResponse({ success: false, message: "agent down" }, 500)
+      }
+      const agentModelList =
+        upstreamMode === "all-disabled"
+          ? [
+              { modelCode: "chat-keep", description: "Chat Keep", enabled: "FALSE", maxInputLength: 8000 },
+              { modelCode: "chat-off", description: "Chat Off", enable: " FALSE ", maxInputLength: 8000 },
+            ]
+          : [
+              { modelCode: "chat-keep", description: "Chat Keep", maxInputLength: 8000 },
+              { modelCode: "chat-off", description: "Chat Off", maxInputLength: 8000 },
+            ]
+      return jsonResponse({
+        success: true,
+        data: { agentList: [{ agentId: "lingxi", modelList: agentModelList }] },
+      })
+    }
+    if (requestUrl.includes("/api/adapter/assistant/agent/config/get")) {
+      if (upstreamMode === "both-fault") return jsonResponse({ success: false, message: "config down" }, 500)
+      if (upstreamMode === "partial-fault") {
+        return jsonResponse({
+          success: true,
+          data: {
+            modelList: [{ modelCode: "chat-off", description: "Chat Off", enabled: "false", maxInputLength: 8000 }],
+            imageModelInfoList: [{ modelCode: "Seedream-5.0-flash", modelName: "Seedream off", enabled: "FALSE" }],
+          },
+        })
+      }
+      if (upstreamMode === "all-disabled") {
+        return jsonResponse({
+          success: true,
+          data: {
+            modelList: [
+              { modelCode: "chat-keep", description: "Chat Keep", enabled: "FALSE", maxInputLength: 8000 },
+              { modelCode: "chat-off", description: "Chat Off", enable: false, maxInputLength: 8000 },
+            ],
+            imageModelInfoList: [{ modelCode: "Seedream-5.0-flash", modelName: "Seedream off", Disabled: "TRUE" }],
+          },
+        })
+      }
+      return jsonResponse({
+        success: true,
+        data: {
+          modelList: [],
+          imageModelInfoList: [
+            { modelCode: "Seedream-5.0-flash", modelName: "Seedream", enabled: "TRUE" },
+            { modelCode: "Wan2.7-Image", modelName: "Wan", enabled: "true" },
+          ],
+        },
+      })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  const healthyModels = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(
+    healthyModels.map((modelItem) => modelItem.code),
+    ["chat-keep", "chat-off", "Seedream-5.0-flash"],
+  )
+  assert.equal(healthyModels.stale, undefined)
+
+  for (const cacheKey of [...accountCacheMaps.configCache.keys()]) accountCacheMaps.configCache.delete(cacheKey)
+  upstreamMode = "all-disabled"
+  let allDisabledFailure = null
+  await assert.rejects(
+    () => accountModels({ authorization, fetchImpl }),
+    (caughtError) => {
+      allDisabledFailure = caughtError
+      return /账号没有可用模型/.test(String(caughtError?.message)) && caughtError?.allModelsDisabled === true
+    },
+  )
+  assert.equal(allDisabledFailure.status, 403)
+  assert.deepEqual(allDisabledFailure.disabledModels, ["chat-keep", "chat-off", "Seedream-5.0-flash"])
+  assert.deepEqual(allDisabledFailure.disabledImageModels, ["Seedream-5.0-flash"])
+
+  upstreamMode = "both-fault"
+  await assert.rejects(() => accountModels({ authorization, fetchImpl }), /agent down/)
+
+  upstreamMode = "healthy"
+  const recoveredModels = await accountModels({ authorization, fetchImpl })
+  assert.deepEqual(recoveredModels.map((modelItem) => modelItem.code), ["chat-keep", "chat-off", "Seedream-5.0-flash"])
+  for (const cacheKey of [...accountCacheMaps.configCache.keys()]) accountCacheMaps.configCache.delete(cacheKey)
+
+  upstreamMode = "partial-fault"
+  const staleModels = await accountModels({ authorization, fetchImpl })
+  assert.equal(staleModels.stale, true)
+  assert.deepEqual(staleModels.map((modelItem) => modelItem.code), ["chat-keep"])
+  assert.deepEqual(staleModels.disabledModels, ["chat-off", "Seedream-5.0-flash"])
+  assert.deepEqual(staleModels.disabledImageModels, ["Seedream-5.0-flash"])
+  const staleCatalog = fromAccountConfig({ models: staleModels })
+  assert.ok(staleCatalog["chat-keep"])
+  assert.equal(staleCatalog["chat-off"], undefined)
+  assert.equal(staleCatalog["Seedream-5.0-flash-image"], undefined)
+
+  upstreamMode = "both-fault"
+  const staleAfterFault = await accountModels({ authorization, fetchImpl })
+  assert.equal(staleAfterFault.stale, true)
+  assert.deepEqual(staleAfterFault.map((modelItem) => modelItem.code), ["chat-keep"])
+  assert.deepEqual(staleAfterFault.disabledModels, ["chat-off", "Seedream-5.0-flash"])
+  assert.deepEqual(staleAfterFault.disabledImageModels, ["Seedream-5.0-flash"])
 })

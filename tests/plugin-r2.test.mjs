@@ -64,7 +64,7 @@ test("images/generations：未验证可路由的 Wan2.7-Image → 501，不发�
   assert.equal(fakeUpstream.chats().length, chatCountBefore, "未验证图片模型不能发往上游")
 })
 
-test("images/generations：上游报什么模型就回什么，没报就不写 model", async () => {
+test("images/generations：上游报 raw 模型时映射公开图片 id，请求带模型时始终回显请求公开 id", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(
@@ -87,7 +87,7 @@ test("images/generations：上游报什么模型就回什么，没报就不写 m
     chatInit({ prompt: "画一只猫", n: 1 }),
   )
   assert.equal(reportedResponse.status, 200)
-  assert.equal((await reportedResponse.json()).model, "Seedream-5.0-flash")
+  assert.equal((await reportedResponse.json()).model, "Seedream-5.0-flash-image")
 
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
@@ -111,10 +111,10 @@ test("images/generations：上游报什么模型就回什么，没报就不写 m
   )
   assert.equal(silentResponse.status, 200)
   const silentBody = await silentResponse.json()
-  assert.equal(silentBody.model, undefined, "上游没报模型时不能回显请求模型")
+  assert.equal(silentBody.model, "Seedream-5.0-flash-image", "请求带公开模型时统一回显请求公开 id")
 })
 
-test("流式：真实换模型时每个内容帧与末帧都用上游实际模型，不掩盖 swapped", async () => {
+test("流式：真实换模型时每个内容帧与末帧都用请求公开模型 id，不泄漏上游 raw id", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(frame("旧模型", { modelType: "blian_qwen38_flash" }))
@@ -126,19 +126,21 @@ test("流式：真实换模型时每个内容帧与末帧都用上游实际模�
     `${loader.baseURL}/chat/completions`,
     chatInit({ model: "huoshan_deepseek_v4_1_flash", stream: true, messages: [{ role: "user", content: "hi" }] }),
   )
-  const sseEvents = parseSseEvents(await fetchResponse.text())
+  const rawText = await fetchResponse.text()
+  const sseEvents = parseSseEvents(rawText)
   const contentEvents = sseEvents.filter((eventItem) => eventItem.choices?.[0]?.delta?.content)
   assert.ok(contentEvents.length >= 1)
   for (const contentEvent of contentEvents) {
-    assert.equal(contentEvent.model, "blian_qwen38_flash", "delta 帧不能写死请求模型")
+    assert.equal(contentEvent.model, "deepseek-v4.1-flash-1017", "delta 帧回显请求公开模型 id")
   }
   const finalUsageEvent = sseEvents.find(
     (eventItem) => Array.isArray(eventItem.choices) && eventItem.choices.length === 0 && eventItem.usage,
   )
-  assert.equal(finalUsageEvent.model, "blian_qwen38_flash")
+  assert.equal(finalUsageEvent.model, "deepseek-v4.1-flash-1017")
+  assert.ok(!rawText.includes("blian_qwen38_flash"), "响应不能泄漏上游 raw id")
 })
 
-test("流式：按显示名请求时帧间 model 一致，非流式同样回显请求名", async () => {
+test("流式：按显示名请求时帧间 model 统一为公开 id，非流式同样回显公开 id", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(frame("按名", { modelType: "blian_qwen38_max", finishReason: "stop" }))
@@ -152,20 +154,20 @@ test("流式：按显示名请求时帧间 model 一致，非流式同样回显�
   const sseEvents = parseSseEvents(await streamResponse.text())
   const contentEvents = sseEvents.filter((eventItem) => eventItem.choices?.[0]?.delta?.content)
   assert.ok(contentEvents.length >= 1)
-  for (const contentEvent of contentEvents) assert.equal(contentEvent.model, "qwen3.8-Max")
+  for (const contentEvent of contentEvents) assert.equal(contentEvent.model, "qwen3.8-max")
   const finalUsageEvent = sseEvents.find(
     (eventItem) => Array.isArray(eventItem.choices) && eventItem.choices.length === 0 && eventItem.usage,
   )
-  assert.equal(finalUsageEvent.model, "qwen3.8-Max")
+  assert.equal(finalUsageEvent.model, "qwen3.8-max")
 
   const jsonResponse = await loader.fetch(
     `${loader.baseURL}/chat/completions`,
     chatInit({ model: "qwen3.8-Max", stream: false, messages: [{ role: "user", content: "hi" }] }),
   )
-  assert.equal((await jsonResponse.json()).model, "qwen3.8-Max")
+  assert.equal((await jsonResponse.json()).model, "qwen3.8-max")
 })
 
-test("流式：未知上游模型值原样透传，不被请求模型覆盖", async () => {
+test("流式：未知上游模型不原样透传，仍回显请求公开 id", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(frame("新模型", { modelType: "brand_new_upstream_model", finishReason: "stop" }))
@@ -176,14 +178,16 @@ test("流式：未知上游模型值原样透传，不被请求模型覆盖", as
     `${loader.baseURL}/chat/completions`,
     chatInit({ model: "huoshan_deepseek_v4_1_flash", stream: true, messages: [{ role: "user", content: "hi" }] }),
   )
-  const sseEvents = parseSseEvents(await fetchResponse.text())
+  const rawText = await fetchResponse.text()
+  const sseEvents = parseSseEvents(rawText)
   const contentEvents = sseEvents.filter((eventItem) => eventItem.choices?.[0]?.delta?.content)
   assert.ok(contentEvents.length >= 1)
-  for (const contentEvent of contentEvents) assert.equal(contentEvent.model, "brand_new_upstream_model")
+  for (const contentEvent of contentEvents) assert.equal(contentEvent.model, "deepseek-v4.1-flash-1017")
   const finalUsageEvent = sseEvents.find(
     (eventItem) => Array.isArray(eventItem.choices) && eventItem.choices.length === 0 && eventItem.usage,
   )
-  assert.equal(finalUsageEvent.model, "brand_new_upstream_model")
+  assert.equal(finalUsageEvent.model, "deepseek-v4.1-flash-1017")
+  assert.ok(!rawText.includes("brand_new_upstream_model"), "未知上游 raw id 不能出现在响应里")
 })
 
 test("思考内容：非流式与流式都双写 reasoning_content 与 reasoning", async () => {

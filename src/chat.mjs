@@ -13,7 +13,7 @@ import {
   appendDelta,
   commandLabelOf,
   parseFrame,
-  readSse,
+  readResponseStream,
 } from "./protocol.mjs"
 import { createMarkerSplitter, escapeToolMarkup, extractToolCalls, hasToolMarker, randomRequestId, toolCallReminder } from "./tools.mjs"
 
@@ -126,7 +126,7 @@ export async function runTurn(opts) {
       timeoutMs: firstPacketTimeoutMs,
     })
 
-    const contentType = upstreamResponse.headers.get("content-type") || ""
+    const contentType = (upstreamResponse.headers.get("content-type") || "").toLowerCase()
     if (!upstreamResponse.ok || contentType.includes("application/json"))
       throw await errorFromResponse(upstreamResponse)
     if (!upstreamResponse.body) {
@@ -160,51 +160,54 @@ export async function runTurn(opts) {
       heldOutput = ""
     }
 
-    await readSse(
+    const applyTextDelta = (textDelta) => {
+      if (!textDelta) return
+      accumulatedText = appendDelta(accumulatedText, textDelta)
+      const deltaText = splitter.push(accumulatedText)
+      if (!deltaText) return
+      if (!holdsToolOutput && !holdBody) {
+        emitted = true
+        onDelta(deltaText)
+      } else {
+        heldOutput += deltaText
+        if (!holdBody && heldOutput.length >= HELD_OUTPUT_LIMIT) flushHeldOutput()
+      }
+    }
+
+    const handleFramePayload = (framePayload) => {
+      const frame = parseFrame(framePayload)
+      if (!frame || frame.skip) return frame?.done === true
+      if (frame.error) {
+        error = frame.error
+        code = frame.code || ""
+      }
+      if (frame.model && frame.model !== model) {
+        model = frame.model
+        onModel(model)
+      }
+      if (frame.sessionId) resolvedSessionId = frame.sessionId
+      if (frame.command) command = frame.command
+      if (frame.subCommand) subCommand = frame.subCommand
+      if (frame.resultType) resultType = frame.resultType
+      if (frame.command === IMAGE_COMMAND) holdBody = true
+      if (frame.card) {
+        card = true
+        if (frame.cardCopy) cardCopy = frame.cardCopy
+      }
+      for (const imageEntry of frame.images || []) {
+        if (!images.some((existingImage) => existingImage.url === imageEntry.url)) images.push(imageEntry)
+      }
+      if (frame.reasoning && !error) {
+        reasoning = appendDelta(reasoning, frame.reasoning)
+        onReasoning(frame.reasoning)
+      }
+      if (frame.text) applyTextDelta(frame.text)
+      return frame.done === true
+    }
+    await readResponseStream(
       upstreamResponse.body,
-      (framePayload) => {
-        const frame = parseFrame(framePayload)
-        if (!frame || frame.skip) return frame?.done === true
-        if (frame.error) {
-          error = frame.error
-          code = frame.code || ""
-        }
-        if (frame.model && frame.model !== model) {
-          model = frame.model
-          onModel(model)
-        }
-        if (frame.sessionId) resolvedSessionId = frame.sessionId
-        if (frame.command) command = frame.command
-        if (frame.subCommand) subCommand = frame.subCommand
-        if (frame.resultType) resultType = frame.resultType
-        if (frame.command === IMAGE_COMMAND) holdBody = true
-        if (frame.card) {
-          card = true
-          if (frame.cardCopy) cardCopy = frame.cardCopy
-        }
-        for (const imageEntry of frame.images || []) {
-          if (!images.some((existingImage) => existingImage.url === imageEntry.url)) images.push(imageEntry)
-        }
-        if (frame.reasoning && !error) {
-          reasoning = appendDelta(reasoning, frame.reasoning)
-          onReasoning(frame.reasoning)
-        }
-        if (frame.text) {
-          accumulatedText = appendDelta(accumulatedText, frame.text)
-          const deltaText = splitter.push(accumulatedText)
-          if (deltaText) {
-            if (!holdsToolOutput && !holdBody) {
-              emitted = true
-              onDelta(deltaText)
-            } else {
-              heldOutput += deltaText
-              if (!holdBody && heldOutput.length >= HELD_OUTPUT_LIMIT) flushHeldOutput()
-            }
-          }
-        }
-        return frame.done === true
-      },
-      { idleTimeoutMs, firstPacketTimeoutMs, signal },
+      handleFramePayload,
+      { onPlainText: applyTextDelta, contentType, idleTimeoutMs, firstPacketTimeoutMs, signal },
     )
 
     if (error && code === OVER_LIMIT_CODE && !emitted && attempt < maxRetry && budget > 2000) {

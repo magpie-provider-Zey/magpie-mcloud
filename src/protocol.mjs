@@ -208,12 +208,85 @@ function payloadLooksComplete(payload) {
   }
 }
 
+function isSseDataPayload(dataPayload) {
+  return dataPayload === "[DONE]" || dataPayload.startsWith("{") || dataPayload.startsWith("[")
+}
+
+const SSE_FIELD_PREFIXES = Object.freeze([":", "id:", "event:", "retry:"])
+
+function partialSseDataPayloadOf(lineBuffer, pendingDataLines) {
+  if (pendingDataLines.length) return ""
+  const trimmedLine = String(lineBuffer ?? "").trim()
+  if (!trimmedLine.startsWith("data:")) return ""
+  const dataPayload = trimmedLine.slice(5).trim()
+  if (!isSseDataPayload(dataPayload) || !payloadLooksComplete(dataPayload)) return ""
+  return dataPayload
+}
+
+function looksLikeSseFieldPrefix(textValue) {
+  const trimmedValue = String(textValue ?? "").trimStart()
+  if (!trimmedValue) return true
+  for (const fieldPrefix of [":", "id:", "event:", "retry:", "data:"]) {
+    if (fieldPrefix.startsWith(trimmedValue) || trimmedValue.startsWith(fieldPrefix)) return true
+  }
+  return false
+}
+
 function streamTimeoutError(timeoutMs) {
   const timeoutSeconds = Math.max(1, Math.round(Number(timeoutMs) / 1000))
   const timeoutError = new Error(`上游流式响应 ${timeoutSeconds} 秒没有新数据`)
   timeoutError.name = "TimeoutError"
   timeoutError.status = 504
   return timeoutError
+}
+
+function readChunkWithTimeout(reader, timeoutMs, signal) {
+  const timeoutValue = Number(timeoutMs) || 0
+  if (timeoutValue <= 0 && !signal) return reader.read()
+  return new Promise((resolveRead, rejectRead) => {
+    let settledRead = false
+    const finishRead = (completeRead, readResult) => {
+      if (settledRead) return
+      settledRead = true
+      if (timeoutTimer) clearTimeout(timeoutTimer)
+      signal?.removeEventListener?.("abort", onAbort)
+      if (completeRead) resolveRead(readResult)
+      else rejectRead(readResult)
+    }
+    const timeoutTimer =
+      timeoutValue > 0 ? setTimeout(() => finishRead(false, streamTimeoutError(timeoutValue)), timeoutValue) : null
+    const onAbort = () => finishRead(false, signal.reason || new DOMException("The operation was aborted", "AbortError"))
+    if (signal) {
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener("abort", onAbort, { once: true })
+    }
+    reader.read().then(
+      (readResult) => finishRead(true, readResult),
+      (readError) => finishRead(false, readError),
+    )
+  })
+}
+
+export function classifyResponseText(rawText) {
+  const responseText = String(rawText ?? "")
+  const trimmedText = responseText.trim()
+  if (!trimmedText) return "empty"
+  for (const rawLine of responseText.split(/\r?\n/)) {
+    const trimmedLine = rawLine.trim()
+    if (!trimmedLine.startsWith("data:")) continue
+    const dataPayload = trimmedLine.slice(5).trim()
+    if (isSseDataPayload(dataPayload)) return "sse"
+  }
+  if (trimmedText.startsWith("{") || trimmedText.startsWith("[")) {
+    try {
+      JSON.parse(trimmedText)
+      return "json"
+    } catch {}
+  }
+  return "plain"
 }
 
 export async function readSse(body, onPayload, { idleTimeoutMs = 0, firstPacketTimeoutMs = 0, signal } = {}) {
@@ -266,32 +339,7 @@ export async function readSse(body, onPayload, { idleTimeoutMs = 0, firstPacketT
   }
   const readWithTimeout = () => {
     const timeoutValue = Number(sawAnyPayload ? idleTimeoutMs : firstPacketTimeoutMs || idleTimeoutMs) || 0
-    if (timeoutValue <= 0 && !signal) return reader.read()
-    return new Promise((resolveRead, rejectRead) => {
-      let settledRead = false
-      const finishRead = (completeRead, readResult) => {
-        if (settledRead) return
-        settledRead = true
-        if (timeoutTimer) clearTimeout(timeoutTimer)
-        signal?.removeEventListener?.("abort", onAbort)
-        if (completeRead) resolveRead(readResult)
-        else rejectRead(readResult)
-      }
-      const timeoutTimer =
-        timeoutValue > 0 ? setTimeout(() => finishRead(false, streamTimeoutError(timeoutValue)), timeoutValue) : null
-      const onAbort = () => finishRead(false, signal.reason || new DOMException("The operation was aborted", "AbortError"))
-      if (signal) {
-        if (signal.aborted) {
-          onAbort()
-          return
-        }
-        signal.addEventListener("abort", onAbort, { once: true })
-      }
-      reader.read().then(
-        (readResult) => finishRead(true, readResult),
-        (readError) => finishRead(false, readError),
-      )
-    })
+    return readChunkWithTimeout(reader, timeoutValue, signal)
   }
 
   try {
@@ -299,7 +347,10 @@ export async function readSse(body, onPayload, { idleTimeoutMs = 0, firstPacketT
       if (stopped) break
       const { done, value } = await readWithTimeout()
       if (done) {
-        if (lineBuffer.trim()) handleLine(lineBuffer)
+        lineBuffer += textDecoder.decode()
+        const finalLine = lineBuffer
+        lineBuffer = ""
+        if (finalLine.trim()) handleLine(finalLine)
         flushPendingData()
         break
       }
@@ -310,9 +361,214 @@ export async function readSse(body, onPayload, { idleTimeoutMs = 0, firstPacketT
         handleLine(line)
         if (stopped) break
       }
+      if (!stopped) {
+        const partialPayload = partialSseDataPayloadOf(lineBuffer, pendingDataLines)
+        if (partialPayload) {
+          lineBuffer = ""
+          dispatchPayload(partialPayload)
+        }
+      }
     }
     if (!stopped && lineBuffer.trim()) handleLine(lineBuffer)
     if (!stopped) flushPendingData()
+  } catch (readFailure) {
+    try {
+      await reader.cancel(readFailure)
+    } catch {}
+    throw readFailure
+  } finally {
+    if (stopped) {
+      try {
+        await reader.cancel()
+      } catch {}
+    }
+  }
+}
+
+export async function readResponseStream(
+  body,
+  onPayload,
+  { onPlainText = () => {}, contentType = "", idleTimeoutMs = 0, firstPacketTimeoutMs = 0, signal } = {},
+) {
+  if (!body) return
+  if (String(contentType || "").toLowerCase().includes("text/event-stream")) {
+    await readSse(body, onPayload, { idleTimeoutMs, firstPacketTimeoutMs, signal })
+    return
+  }
+  const reader = body.getReader()
+  const textDecoder = new TextDecoder()
+  let streamMode = "detecting"
+  let textBuffer = ""
+  let lineBuffer = ""
+  let pendingDataLines = []
+  let sawAnyPayload = false
+  let stopped = false
+
+  const dispatchPayload = (payload) => {
+    if (stopped) return
+    sawAnyPayload = true
+    const callbackResult = onPayload(payload)
+    if (payload === "[DONE]" || callbackResult === true) stopped = true
+  }
+  const flushPendingData = () => {
+    if (!pendingDataLines.length) return
+    const combinedPayload = pendingDataLines.join("\n")
+    pendingDataLines = []
+    dispatchPayload(combinedPayload)
+  }
+  const handleSseLine = (line) => {
+    const trimmedLine = line.trim()
+    if (!trimmedLine) {
+      flushPendingData()
+      return
+    }
+    if (SSE_FIELD_PREFIXES.some((fieldPrefix) => trimmedLine.startsWith(fieldPrefix))) return
+    if (trimmedLine.startsWith("data:")) {
+      const dataPayload = trimmedLine.slice(5).trim()
+      if (!dataPayload && !pendingDataLines.length) return
+      pendingDataLines.push(dataPayload)
+      const combinedPayload = pendingDataLines.join("\n")
+      if (payloadLooksComplete(combinedPayload)) {
+        pendingDataLines = []
+        dispatchPayload(combinedPayload)
+      }
+      return
+    }
+    flushPendingData()
+    dispatchPayload(trimmedLine)
+  }
+  const pushSseText = (textChunk) => {
+    lineBuffer += textChunk
+    const completeLines = lineBuffer.split(/\r?\n/)
+    lineBuffer = completeLines.pop() ?? ""
+    for (const lineText of completeLines) {
+      handleSseLine(lineText)
+      if (stopped) break
+    }
+    if (!stopped) {
+      const partialPayload = partialSseDataPayloadOf(lineBuffer, pendingDataLines)
+      if (partialPayload) {
+        lineBuffer = ""
+        dispatchPayload(partialPayload)
+      }
+    }
+  }
+  const emitPlainText = (textChunk) => {
+    if (stopped || !textChunk) return
+    sawAnyPayload = true
+    onPlainText(textChunk)
+  }
+  const enterSseMode = () => {
+    streamMode = "sse"
+    const bufferedText = textBuffer
+    textBuffer = ""
+    if (bufferedText) pushSseText(bufferedText)
+  }
+  const enterPlainMode = () => {
+    streamMode = "plain"
+    const bufferedText = textBuffer
+    textBuffer = ""
+    emitPlainText(bufferedText)
+  }
+  const processDetecting = (atEnd) => {
+    const leadingText = textBuffer.trimStart()
+    if (!leadingText) {
+      if (atEnd) enterPlainMode()
+      return
+    }
+    if (leadingText.startsWith("{") || leadingText.startsWith("[")) {
+      const trimmedBuffer = textBuffer.trim()
+      if (trimmedBuffer === "[DONE]") {
+        enterSseMode()
+        dispatchPayload("[DONE]")
+        return
+      }
+      try {
+        JSON.parse(trimmedBuffer)
+        streamMode = "json"
+        textBuffer = ""
+        dispatchPayload(trimmedBuffer)
+        stopped = true
+        return
+      } catch {
+        if (atEnd) enterPlainMode()
+        return
+      }
+    }
+    const bufferedLines = textBuffer.split(/\r?\n/)
+    const partialLine = bufferedLines.pop() ?? ""
+    for (const lineText of bufferedLines) {
+      const trimmedLine = lineText.trim()
+      if (!trimmedLine) continue
+      if (trimmedLine.startsWith("data:")) {
+        const dataPayload = trimmedLine.slice(5).trim()
+        if (isSseDataPayload(dataPayload)) enterSseMode()
+        else enterPlainMode()
+        return
+      }
+      if (SSE_FIELD_PREFIXES.some((fieldPrefix) => trimmedLine.startsWith(fieldPrefix))) continue
+      enterPlainMode()
+      return
+    }
+    const trimmedPartial = partialLine.trimStart()
+    if (!trimmedPartial) {
+      if (atEnd) enterPlainMode()
+      return
+    }
+    if (trimmedPartial.startsWith("data:")) {
+      const partialPayload = trimmedPartial.slice(5).trim()
+      if (!partialPayload) {
+        if (atEnd) enterPlainMode()
+        return
+      }
+      if (isSseDataPayload(partialPayload)) enterSseMode()
+      else enterPlainMode()
+      return
+    }
+    if (looksLikeSseFieldPrefix(trimmedPartial)) {
+      if (atEnd) enterPlainMode()
+      return
+    }
+    enterPlainMode()
+  }
+  const consumeText = (chunkText) => {
+    if (!chunkText || stopped) return
+    if (streamMode === "plain") {
+      emitPlainText(chunkText)
+      return
+    }
+    if (streamMode === "sse") {
+      pushSseText(chunkText)
+      return
+    }
+    textBuffer += chunkText
+    processDetecting(false)
+  }
+  const finishReading = () => {
+    if (stopped) return
+    if (streamMode === "sse") {
+      if (lineBuffer.trim()) handleSseLine(lineBuffer)
+      lineBuffer = ""
+      if (!stopped) flushPendingData()
+      return
+    }
+    if (streamMode === "detecting") processDetecting(true)
+  }
+
+  try {
+    for (;;) {
+      if (stopped) break
+      const timeoutValue = Number(sawAnyPayload ? idleTimeoutMs : firstPacketTimeoutMs || idleTimeoutMs) || 0
+      const { done, value } = await readChunkWithTimeout(reader, timeoutValue, signal)
+      if (done) {
+        const tailText = textDecoder.decode()
+        if (tailText) consumeText(tailText)
+        if (!stopped) finishReading()
+        break
+      }
+      const chunkText = textDecoder.decode(value, { stream: true })
+      consumeText(chunkText)
+    }
   } catch (readFailure) {
     try {
       await reader.cancel(readFailure)

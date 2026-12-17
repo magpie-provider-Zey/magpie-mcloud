@@ -1,7 +1,7 @@
 import crypto from "node:crypto"
 
 import { UpstreamError, fetchUserId, getAccountConfig, getAgentList, switchModel } from "./api.mjs"
-import { modelRequestMatches } from "./models.mjs"
+import { booleanFieldOf, isModelExplicitlyDisabled, isVerifiedImageModel, modelRequestMatches } from "./models.mjs"
 
 const CACHE_TTL_MS = 5 * 60_000
 const HIGHEST_CACHE_ENTRIES = 200
@@ -66,7 +66,66 @@ function isAbortFailure(error, signal) {
   return Boolean(signal?.aborted) || error?.name === "AbortError"
 }
 
-function isCredentialFailure(error) {
+function attachModelListMetadata(models, { disabledModels = [], disabledImageModels = [] } = {}) {
+  const normalizedDisabledModels = [
+    ...new Set(disabledModels.map((disabledValue) => String(disabledValue ?? "").trim()).filter(Boolean)),
+  ]
+  if (normalizedDisabledModels.length) {
+    Object.defineProperty(models, "disabledModels", {
+      value: normalizedDisabledModels,
+      enumerable: false,
+      configurable: true,
+    })
+  }
+  const normalizedDisabledImageModels = [
+    ...new Set(disabledImageModels.map((disabledValue) => String(disabledValue ?? "").trim()).filter(Boolean)),
+  ]
+  if (normalizedDisabledImageModels.length) {
+    Object.defineProperty(models, "disabledImageModels", {
+      value: normalizedDisabledImageModels,
+      enumerable: false,
+      configurable: true,
+    })
+  }
+  return models
+}
+
+function markFailureDisabled(failure, { allModelsDisabled = false, disabledModels = [], disabledImageModels = [] } = {}) {
+  if (!failure || typeof failure !== "object") return failure
+  if (allModelsDisabled) {
+    Object.defineProperty(failure, "allModelsDisabled", {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    })
+  }
+  for (const [fieldName, fieldValues] of [
+    ["disabledModels", disabledModels],
+    ["disabledImageModels", disabledImageModels],
+  ]) {
+    const normalizedValues = [...new Set(fieldValues.map((fieldValue) => String(fieldValue ?? "").trim()).filter(Boolean))]
+    if (!normalizedValues.length) continue
+    Object.defineProperty(failure, fieldName, {
+      value: normalizedValues,
+      enumerable: false,
+      configurable: true,
+    })
+  }
+  return failure
+}
+
+function isModelDisabledBy(modelItem, disabledModels = []) {
+  if (!modelItem || !Array.isArray(disabledModels) || !disabledModels.length) return false
+  const modelCode = String(modelItem.code ?? "").trim()
+  if (!modelCode) return false
+  return disabledModels.some(
+    (disabledModel) =>
+      String(disabledModel ?? "").trim().toLowerCase() === modelCode.toLowerCase() ||
+      modelRequestMatches({ code: disabledModel, kind: modelItem.kind || "chat" }, modelCode),
+  )
+}
+
+export function isCredentialFailure(error) {
   const status = Number(error?.status) || 0
   const errorCode = String(error?.code ?? "")
   const errorMessage = String(error?.message ?? "")
@@ -254,38 +313,109 @@ export async function accountModels({ authorization, fetchImpl = fetch, signal }
         const freshCached = recallCacheRecord(configCache, cacheKey)
         if (freshCached) return freshCached
         const userId = await ensureUserId({ authorization, fetchImpl, signal: flightSignal })
-        const [agentCatalog, accountConfig] = await Promise.all([
-          getAgentList({ authorization, userId, fetchImpl, signal: flightSignal }).catch(() => null),
+        const [agentResult, configResult] = await Promise.allSettled([
+          getAgentList({ authorization, userId, fetchImpl, signal: flightSignal }),
           getAccountConfig({ authorization, userId, fetchImpl, signal: flightSignal }),
         ])
-        const rawModelList = Array.isArray(agentCatalog?.modelList)
-          ? agentCatalog.modelList
-          : Array.isArray(accountConfig?.modelList)
-            ? accountConfig.modelList
-            : []
-        const chatModels = rawModelList
-          .map((modelItem) => ({
-            code: String(modelItem.modelCode || modelItem.modelType || modelItem.code || "").trim(),
-            name: String(modelItem.description || modelItem.name || "").trim(),
-            kind: "chat",
-            thinking: modelItem.enableSetThinking !== false,
-            search: modelItem.enableNetworkSearch !== false,
-            current: modelItem.defaultMode === 1,
-            rate: modelItem.tokenRatio,
-            context: modelItem.maxInputLength,
-          }))
-          .filter((modelItem) => modelItem.code)
-        const imageModels = (Array.isArray(accountConfig?.imageModelInfoList) ? accountConfig.imageModelInfoList : [])
-          .filter((modelItem) => modelItem?.enabled !== false)
-          .map((modelItem) => ({
-            code: String(modelItem.modelCode || "").trim(),
-            name: String(modelItem.modelName || modelItem.modelCode || "").trim(),
-            kind: "image",
-          }))
-          .filter((modelItem) => modelItem.code)
+        const agentCatalog = agentResult.status === "fulfilled" ? agentResult.value : null
+        const accountConfig = configResult.status === "fulfilled" ? configResult.value : null
+        const agentModelList = Array.isArray(agentCatalog?.modelList) ? agentCatalog.modelList : []
+        const configModelList = Array.isArray(accountConfig?.modelList) ? accountConfig.modelList : []
+        const mapChatModels = (modelList) => {
+          const mappedModels = []
+          const disabledChatCodes = []
+          for (const modelItem of modelList) {
+            const modelCode = String(modelItem.modelCode || modelItem.modelType || modelItem.code || "").trim()
+            if (isModelExplicitlyDisabled(modelItem)) {
+              if (modelCode) disabledChatCodes.push(modelCode)
+              continue
+            }
+            if (!modelCode) continue
+            const paidValue = booleanFieldOf(modelItem, "paid")
+            mappedModels.push({
+              code: modelCode,
+              name: String(modelItem.description || modelItem.name || "").trim(),
+              kind: "chat",
+              thinking: modelItem.enableSetThinking !== false,
+              search: modelItem.enableNetworkSearch !== false,
+              current: modelItem.defaultMode === 1,
+              rate: modelItem.tokenRatio,
+              context: modelItem.maxInputLength,
+              output:
+                modelItem.maxOutputLength ??
+                modelItem.maxOutputTokens ??
+                modelItem.max_tokens ??
+                modelItem.maxTokens,
+              ...(paidValue === undefined ? {} : { paid: paidValue }),
+              ...(typeof modelItem.tag === "string" && modelItem.tag.trim() ? { tag: modelItem.tag.trim() } : {}),
+            })
+          }
+          return { mappedModels, disabledChatCodes }
+        }
+        const agentChatMapping = mapChatModels(agentModelList)
+        let chatMapping = agentModelList.length ? agentChatMapping : mapChatModels(configModelList)
+        if (!chatMapping.mappedModels.length && agentModelList.length && configModelList.length) {
+          const fallbackChatMapping = mapChatModels(configModelList)
+          const mergedDisabledChatCodes = [
+            ...new Set([...agentChatMapping.disabledChatCodes, ...fallbackChatMapping.disabledChatCodes]),
+          ]
+          chatMapping = {
+            mappedModels: fallbackChatMapping.mappedModels.filter(
+              (fallbackModel) => !isModelDisabledBy(fallbackModel, mergedDisabledChatCodes),
+            ),
+            disabledChatCodes: mergedDisabledChatCodes,
+          }
+        }
+        const chatModels = chatMapping.mappedModels
+        const rawImageModels = Array.isArray(accountConfig?.imageModelInfoList) ? accountConfig.imageModelInfoList : []
+        const disabledImageCodes = []
+        const enabledImageCodeSet = new Set()
+        const imageModels = rawImageModels
+          .filter((modelItem) => {
+            const imageCode = String(modelItem?.modelCode || "").trim()
+            if (!imageCode || !isVerifiedImageModel(imageCode)) return false
+            if (isModelExplicitlyDisabled(modelItem)) {
+              disabledImageCodes.push(imageCode)
+              return false
+            }
+            enabledImageCodeSet.add(imageCode.toLowerCase())
+            return true
+          })
+          .map((modelItem) => {
+            const paidValue = booleanFieldOf(modelItem, "paid")
+            return {
+              code: String(modelItem.modelCode || "").trim(),
+              name: String(modelItem.modelName || modelItem.modelCode || "").trim(),
+              kind: "image",
+              ...(paidValue === undefined ? {} : { paid: paidValue }),
+              ...(typeof modelItem.tag === "string" && modelItem.tag.trim() ? { tag: modelItem.tag.trim() } : {}),
+            }
+          })
+        const blockedImageModels = [...new Set(disabledImageCodes)].filter(
+          (disabledImageCode) => !enabledImageCodeSet.has(disabledImageCode.toLowerCase()),
+        )
+        const explicitDisabledModels = [...new Set([...chatMapping.disabledChatCodes, ...blockedImageModels])]
         const models = [...chatModels, ...imageModels]
 
-        if (!chatModels.length) throw new UpstreamError("账号没有可用模型", { status: 502 })
+        if (!models.length) {
+          const failureReasons = [agentResult, configResult]
+            .filter((settledResult) => settledResult.status === "rejected")
+            .map((settledResult) => settledResult.reason)
+          const credentialFailure = failureReasons.find((failureReason) => isCredentialFailure(failureReason))
+          const allModelsDisabled = failureReasons.length === 0 && explicitDisabledModels.length > 0
+          const failureToThrow =
+            credentialFailure ||
+            failureReasons[0] ||
+            new UpstreamError(allModelsDisabled ? "账号没有可用模型：当前账号禁用了全部模型" : "账号没有可用模型", {
+              status: allModelsDisabled ? 403 : 502,
+            })
+          markFailureDisabled(failureToThrow, {
+            allModelsDisabled,
+            disabledModels: explicitDisabledModels,
+            disabledImageModels: blockedImageModels,
+          })
+          throw failureToThrow
+        }
 
         const currentModel = chatModels.find((modelItem) => modelItem.current)
         if (currentModel) {
@@ -294,6 +424,10 @@ export async function accountModels({ authorization, fetchImpl = fetch, signal }
           if (modelState && modelState.activeCount === 0) modelState.currentModel = currentModel.code
         }
 
+        attachModelListMetadata(models, {
+          disabledModels: explicitDisabledModels,
+          disabledImageModels: blockedImageModels,
+        })
         storeCacheRecord(configCache, cacheKey, models)
         storeCacheRecord(configLastGood, cacheKey, models)
         return models
@@ -302,10 +436,41 @@ export async function accountModels({ authorization, fetchImpl = fetch, signal }
     )
   } catch (fetchFailure) {
     if (isAbortFailure(fetchFailure, signal) || isCredentialFailure(fetchFailure)) throw fetchFailure
+    if (fetchFailure?.allModelsDisabled) {
+      configLastGood.delete(cacheKey)
+      throw fetchFailure
+    }
     const lastGoodModels = recallLastGood(configLastGood, cacheKey)
     if (Array.isArray(lastGoodModels) && lastGoodModels.length) {
-      const staleModels = [...lastGoodModels]
+      const freshDisabledModels = Array.isArray(fetchFailure?.disabledModels) ? fetchFailure.disabledModels : []
+      const freshDisabledImageModels = Array.isArray(fetchFailure?.disabledImageModels)
+        ? fetchFailure.disabledImageModels
+        : []
+      const lastGoodDisabledModels = Array.isArray(lastGoodModels.disabledModels) ? lastGoodModels.disabledModels : []
+      const lastGoodDisabledImageModels = Array.isArray(lastGoodModels.disabledImageModels)
+        ? lastGoodModels.disabledImageModels
+        : []
+      const mergedDisabledModels = [...new Set([...freshDisabledModels, ...freshDisabledImageModels, ...lastGoodDisabledModels])]
+      const mergedDisabledImageModels = [...new Set([...freshDisabledImageModels, ...lastGoodDisabledImageModels])]
+      const staleModels = lastGoodModels.filter(
+        (lastGoodModel) => !isModelDisabledBy(lastGoodModel, mergedDisabledModels),
+      )
+      if (!staleModels.length) {
+        configLastGood.delete(cacheKey)
+        const disabledFailure = new UpstreamError("账号没有可用模型：当前账号禁用了全部模型", { status: 403 })
+        markFailureDisabled(disabledFailure, {
+          allModelsDisabled: true,
+          disabledModels: mergedDisabledModels,
+          disabledImageModels: mergedDisabledImageModels,
+        })
+        throw disabledFailure
+      }
       staleModels.stale = true
+      attachModelListMetadata(staleModels, {
+        disabledModels: mergedDisabledModels,
+        disabledImageModels: mergedDisabledImageModels,
+      })
+      storeCacheRecord(configLastGood, cacheKey, staleModels)
       return staleModels
     }
     throw fetchFailure

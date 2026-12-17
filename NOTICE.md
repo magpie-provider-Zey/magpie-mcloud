@@ -9,8 +9,10 @@
 - 本地打磨（第 3 轮，2026-12-17）：导出账号默认脱敏、OpenAI 参数校验与 `x-magpie-ignored-params` 响应头、账号级节流与冷却递增、可配置超时，以及取消/并发/边界测试补强。
 - 文档统一（第 4 轮，2026-12-17）：README / NOTICE / CHANGELOG 按 bohr 风格重写；新增 `assets/icon.png`、`.gitattributes`、`.github/workflows/test.yml`；`package.json` 仓库字段指向 magpie-provider-Zey 组织并更新 `files`；原 `PROVENANCE.md` 删除，来源、基线与轮次记录并入本文件。本轮不改插件代码与测试语义。
 - 公开模型 id 清理与回显归一（第 5 轮，2026-12-17）：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（DeepSeek V4.1 Flash 1017）、`huoshan_glm_5_3` → `glm-5.3`（GLM-5.3），`api.id`/`apiId` 保留上游真实 id，旧 id 仅作请求别名且不列模型表；`echoedModelOf` 把宿主传入的 raw api.id 或 `mcloud/` 前缀归一为公开 id 回显；新增 `tests/plugin-r4.test.mjs`，`tools/check.mjs` 增至 16 项。
+- 上下文/可用性/回显统一（第 6 轮，2026-12-18）：上下文 ≥1M 统一写 `limit.context=1000000`，<1M 保留真实值并写 K 值模型 tag（已有 tag 含满 1M/图片分支裁剪 ≤16 字且代理对安全）；公开身份表扩展到全部 13 聊天 + 1 可路由图片模型；账号目录 `agent/list.modelList` 优先，缺失/为空或过滤后无有效条目时回退 `config/get.modelList`，`config/get` 失败不拖垮聊天白名单，图片只保留 `enabled !== false` 且实测可路由项（不因过滤为空回退未验证图片），`Wan2.7-Image` 不列；`provider.models` 仅无凭据用兜底表，鉴权失败报 signIn expired，上游故障用 last-good；流式/非流式/图片响应 `model` 统一为公开 id 且不透传 raw，缺上游 `modelType` 时回退请求/当前模型公开 id；`paid:false` 映射 `free`。新增 `tests/plugin-r5.test.mjs`，`tools/check.mjs` 增至 18 项。
 - 基线快照与可重放补丁集保存在维护者本地补丁目录（不入库）；重装或升级后先运行 `reapply.ps1`。
-- 离线测试数量：分叉时 262 项；第 3 轮后 296 项；第 5 轮后 304 项，`node tools/check.mjs` 16/16 通过。分叉时经 3426 shim 实测 8 个渠道非流式与流式均 HTTP 200。
+- 定点修复（第 7 轮，2026-12-18）：`accountModels` 上游 200 全禁用不回退 last-good，故障回退保留本次明确禁用集合；`readSse` 无尾换行不重复处理；补 `enable:false` 与大小写/空白兼容；Seedream 公开 id/显示名与 raw id 重叠记为未验证限制。
+- 离线测试数量：分叉时 262 项；第 3 轮后 296 项；第 5 轮后 304 项；第 6 轮后 325 项（原记 318，按实跑校正）；第 7 轮修复后 333 项，`node tools/check.mjs` 18/18 通过。分叉时经 3426 shim 实测 8 个渠道非流式与流式均 HTTP 200。
 - 维护者：Zey0829（组织成员）。
 
 ## 性质与代码

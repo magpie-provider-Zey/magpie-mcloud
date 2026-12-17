@@ -41,9 +41,8 @@ process.env.MCLOUD_BENEFIT_BASE = fakeUpstream.url
 process.env.MCLOUD_PERSONAL_BASE = fakeUpstream.url
 
 const { LingxiPlugin } = await import("../index.mjs")
-const { apiModelIdOf, echoedModelOf, fallbackModels, fromAccountConfig, modelRequestMatches } = await import(
-  "../src/models.mjs"
-)
+const { apiModelIdOf, echoedModelOf, fallbackModels, fromAccountConfig, modelRequestMatches, PUBLIC_MODEL_IDENTITIES } =
+  await import("../src/models.mjs")
 const pluginHooks = await LingxiPlugin({})
 
 function loaderFor(token) {
@@ -71,25 +70,35 @@ function alnumOf(textValue) {
     .toLowerCase()
 }
 
-test("公开模型 id：兜底表与 config 输出新 slug，显示名含 id 字母数字串，旧 id 不列出", () => {
+test("公开模型 id：兜底表与 config 覆盖全部模型，显示名含 id 字母数字串，旧 id 不列出", () => {
   const fallbackCatalog = fallbackModels()
-  const expectedModels = [
-    ["huoshan_deepseek_v4_1_flash", "deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", true],
-    ["huoshan_glm_5_3", "glm-5.3", "GLM-5.3", false],
-  ]
-  for (const [oldId, newId, displayName, expectedToolcall] of expectedModels) {
-    const modelRecord = fallbackCatalog[newId]
-    assert.ok(modelRecord, `缺少公开模型 ${newId}`)
-    assert.equal(modelRecord.name, displayName)
+  const expectedToolcallById = new Map([
+    ["qwen3.8-max", true],
+    ["deepseek-v4.1-flash-1017", true],
+    ["glm-5.3", false],
+    ["qwen3.8-flash", true],
+    ["deepseek-v4-pro", true],
+    ["deepseek-v4-flash", true],
+    ["qwen3.7-plus", true],
+    ["qwen3.6-plus", true],
+    ["qwen3.5-plus", true],
+    ["doubao-2.0-lite", true],
+    ["doubao-2.0-mini", true],
+    ["glm-5.2", true],
+    ["jiutian", false],
+    ["Seedream-5.0-flash-image", false],
+  ])
+  assert.equal(Object.keys(fallbackCatalog).length, Object.keys(PUBLIC_MODEL_IDENTITIES).length)
+  for (const [oldId, identity] of Object.entries(PUBLIC_MODEL_IDENTITIES)) {
+    const modelRecord = fallbackCatalog[identity.id]
+    assert.ok(modelRecord, `缺少公开模型 ${identity.id}`)
+    assert.equal(modelRecord.name, identity.name)
     assert.equal(modelRecord.api.id, oldId, "api.id 保留上游真实 id")
     assert.equal(modelRecord.apiId, oldId, "apiId 保留上游真实 id")
-    assert.equal(fallbackCatalog[oldId], undefined, "旧 id 不列在模型表")
-    assert.equal(modelRecord.capabilities.toolcall, expectedToolcall)
-    assert.equal(modelRecord.capabilities.reasoning, false)
+    if (oldId !== identity.id) assert.equal(fallbackCatalog[oldId], undefined, "旧 id 不列在模型表")
+    assert.equal(modelRecord.capabilities.toolcall, expectedToolcallById.get(identity.id))
     assert.equal(modelRecord.capabilities.temperature, false)
-    assert.equal(modelRecord.limit.context, 40000)
-    assert.equal(modelRecord.limit.output, 32768)
-    assert.ok(alnumOf(displayName).includes(alnumOf(newId)), `${displayName} 应包含 ${newId} 的字母数字串`)
+    assert.ok(alnumOf(identity.name).includes(alnumOf(identity.id)), `${identity.name} 应包含 ${identity.id} 的字母数字串`)
   }
   const displayNames = Object.values(fallbackCatalog).map((modelRecord) => modelRecord.name)
   assert.equal(new Set(displayNames).size, displayNames.length, "同供应商显示名不能重名")
@@ -99,6 +108,7 @@ test("公开模型 id：兜底表与 config 输出新 slug，显示名含 id 字
   const configuredModels = cfg.provider.mcloud.models
   assert.ok(configuredModels["deepseek-v4.1-flash-1017"])
   assert.ok(configuredModels["glm-5.3"])
+  assert.ok(configuredModels["qwen3.8-max"])
   assert.equal(configuredModels["deepseek-v4.1-flash-1017"].name, "DeepSeek V4.1 Flash 1017")
   assert.equal(configuredModels["glm-5.3"].name, "GLM-5.3")
   assert.ok(!configuredModels["huoshan_deepseek_v4_1_flash"])
@@ -138,8 +148,11 @@ test("fromAccountConfig：上游 code 与 description 映射为公开 id/显示�
   assert.equal(glmEntry.limit.context, 40000)
   assert.equal(liveCatalog["huoshan_glm_5_3"], undefined)
 
-  assert.equal(liveCatalog["blian_qwen38_max"].name, "Qwen3.8-Max")
-  assert.equal(liveCatalog["blian_qwen38_max"].api.id, "blian_qwen38_max")
+  assert.equal(liveCatalog["blian_qwen38_max"], undefined, "旧 id 不列在模型表")
+  assert.equal(liveCatalog["qwen3.8-max"].name, "Qwen3.8-Max")
+  assert.equal(liveCatalog["qwen3.8-max"].api.id, "blian_qwen38_max")
+  assert.equal(liveCatalog["qwen3.8-max"].limit.context, 800000)
+  assert.equal(liveCatalog["qwen3.8-max"].tag, "800K")
 })
 
 test("provider.models 与 /v1/models：只列公开 id 并附上游 api_id", async () => {
@@ -243,7 +256,7 @@ test("chat：GLM-5.3 新 id、显示名与旧别名都映射 huoshan_glm_5_3", a
   })
   const glmRequestedModels = [
     ["glm-5.3", "glm-5.3", "13500135064", "glmpublic0001"],
-    ["GLM-5.3", "GLM-5.3", "13500135065", "glmdisplay001"],
+    ["GLM-5.3", "glm-5.3", "13500135065", "glmdisplay001"],
     ["huoshan_glm_5_3", "glm-5.3", "13500135066", "glmlegacy0001"],
   ]
   for (const [requestedModel, expectedEcho, phoneNumber, secretText] of glmRequestedModels) {
@@ -282,75 +295,45 @@ test("chat：GLM-5.3 新 id、显示名与旧别名都映射 huoshan_glm_5_3", a
   assert.equal(finalUsageEvent.model, "glm-5.3")
 })
 
-test("回显规则与 apiModelIdOf：raw api.id 与等价标签都回显公开 id，换模型才透传", () => {
-  for (const requestedModel of [
-    "huoshan_deepseek_v4_1_flash",
-    "deepseek-v4.1-flash-1017",
-    "mcloud/huoshan_deepseek_v4_1_flash",
-    "mcloud/deepseek-v4.1-flash-1017",
-  ]) {
-    for (const upstreamModel of ["huoshan_deepseek_v4_1_flash", "deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017"]) {
-      assert.equal(
-        echoedModelOf({
-          requestedModel,
-          modelCode: "huoshan_deepseek_v4_1_flash",
-          displayName: "DeepSeek V4.1 Flash 1017",
-          upstreamModel,
-        }),
-        "deepseek-v4.1-flash-1017",
-        `${requestedModel} <- ${upstreamModel}`,
-      )
+test("回显规则与 apiModelIdOf：公开 id、旧别名、显示名与 raw api.id 都归一为公开 id，绝不回传 raw id", () => {
+  for (const [upstreamCode, identity] of Object.entries(PUBLIC_MODEL_IDENTITIES)) {
+    const requestForms = [identity.id, upstreamCode, identity.name, `mcloud/${identity.id}`, `mcloud/${upstreamCode}`]
+    for (const requestedModel of requestForms) {
+      for (const upstreamModel of [upstreamCode, identity.id, identity.name, "brand_new_upstream_model", ""]) {
+        assert.equal(
+          echoedModelOf({
+            requestedModel,
+            modelCode: upstreamCode,
+            displayName: identity.name,
+            upstreamModel,
+          }),
+          identity.id,
+          `${requestedModel} <- ${upstreamModel}`,
+        )
+      }
     }
+    assert.equal(
+      echoedModelOf({ requestedModel: "", modelCode: upstreamCode, upstreamModel: "brand_new_upstream_model" }),
+      identity.id,
+      `${upstreamCode}: 未带请求模型时仍按已解析模型回显公开 id`,
+    )
+    assert.equal(
+      echoedModelOf({ requestedModel: "", modelCode: "", currentModel: upstreamCode, upstreamModel: "unknown_raw" }),
+      identity.id,
+    )
+    assert.equal(echoedModelOf({ requestedModel: "", modelCode: "", upstreamModel: upstreamCode }), identity.id)
   }
-  for (const requestedModel of ["huoshan_glm_5_3", "glm-5.3", "mcloud/huoshan_glm_5_3", "mcloud/glm-5.3"]) {
-    for (const upstreamModel of ["huoshan_glm_5_3", "glm-5.3", "GLM-5.3"]) {
-      assert.equal(
-        echoedModelOf({
-          requestedModel,
-          modelCode: "huoshan_glm_5_3",
-          displayName: "GLM-5.3",
-          upstreamModel,
-        }),
-        "glm-5.3",
-        `${requestedModel} <- ${upstreamModel}`,
-      )
-    }
-  }
-  assert.equal(
-    echoedModelOf({
-      requestedModel: "huoshan_deepseek_v4_1_flash",
-      modelCode: "huoshan_deepseek_v4_1_flash",
-      displayName: "DeepSeek V4.1 Flash 1017",
-      upstreamModel: "blian_qwen38_flash",
-    }),
-    "blian_qwen38_flash",
-  )
-  assert.equal(
-    echoedModelOf({
-      requestedModel: "deepseek-v4.1-flash-1017",
-      modelCode: "huoshan_deepseek_v4_1_flash",
-      displayName: "DeepSeek V4.1 Flash 1017",
-      upstreamModel: "blian_qwen38_flash",
-    }),
-    "blian_qwen38_flash",
-  )
-  assert.equal(
-    echoedModelOf({
-      requestedModel: "mcloud/glm-5.3",
-      modelCode: "huoshan_glm_5_3",
-      displayName: "GLM-5.3",
-      upstreamModel: "unknown_upstream_label",
-    }),
-    "unknown_upstream_label",
-  )
-  assert.equal(echoedModelOf({ requestedModel: "huoshan_glm_5_3", upstreamModel: "" }), "glm-5.3")
-  assert.equal(echoedModelOf({ requestedModel: "mcloud/huoshan_glm_5_3", upstreamModel: "" }), "glm-5.3")
+  assert.equal(echoedModelOf({ requestedModel: "", modelCode: "", upstreamModel: "unknown_upstream_label" }), "")
+  assert.equal(echoedModelOf({ requestedModel: "chat-x", modelCode: "chat-x", upstreamModel: "unknown_raw" }), "chat-x")
 
   const catalog = fallbackModels()
   assert.equal(apiModelIdOf("deepseek-v4.1-flash-1017", catalog), "huoshan_deepseek_v4_1_flash")
   assert.equal(apiModelIdOf("huoshan_deepseek_v4_1_flash", catalog), "huoshan_deepseek_v4_1_flash")
+  assert.equal(apiModelIdOf("DeepSeek V4.1 Flash 1017", catalog), "huoshan_deepseek_v4_1_flash")
   assert.equal(apiModelIdOf("glm-5.3", catalog), "huoshan_glm_5_3")
   assert.equal(apiModelIdOf("huoshan_glm_5_3", catalog), "huoshan_glm_5_3")
+  assert.equal(apiModelIdOf("qwen3.8-max", catalog), "blian_qwen38_max")
+  assert.equal(apiModelIdOf("Seedream-5.0-flash", catalog), "Seedream-5.0-flash")
   assert.equal(apiModelIdOf("deepseek-v4.1-flash-1017", {}), "huoshan_deepseek_v4_1_flash")
 })
 
@@ -368,6 +351,14 @@ test("modelRequestMatches：别名、显示名与未知值边界", () => {
   const rawGlm = { code: "huoshan_glm_5_3", name: "GLM-5.3", kind: "chat" }
   for (const requestedModel of ["glm-5.3", "mcloud/glm-5.3", "huoshan_glm_5_3", "GLM-5.3"]) {
     assert.equal(modelRequestMatches(rawGlm, requestedModel), true, requestedModel)
+  }
+  const rawQwen = { code: "blian_qwen38_max", name: "qwen3.8-Max", kind: "chat" }
+  for (const requestedModel of ["qwen3.8-max", "Qwen3.8-Max", "qwen3.8-Max", "blian_qwen38_max", "mcloud/qwen3.8-max"]) {
+    assert.equal(modelRequestMatches(rawQwen, requestedModel), true, requestedModel)
+  }
+  const rawDoubao = { code: "vlm_huoshan_2_0_lite_thinking_vision", name: "豆包-2.0-Lite", kind: "chat" }
+  for (const requestedModel of ["doubao-2.0-lite", "Doubao-2.0-Lite", "豆包 Doubao-2.0-Lite", "豆包-2.0-Lite"]) {
+    assert.equal(modelRequestMatches(rawDoubao, requestedModel), true, requestedModel)
   }
   assert.equal(modelRequestMatches(rawDeepseek, "glm-5.3"), false)
   assert.equal(modelRequestMatches(rawGlm, "deepseek-v4.1-flash-1017"), false)

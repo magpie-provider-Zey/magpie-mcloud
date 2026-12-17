@@ -66,6 +66,11 @@ const DEFAULT_MODELS = [
   },
 ]
 
+const DEFAULT_IMAGE_MODELS = [
+  { modelCode: "Seedream-5.0-flash", modelName: "Seedream-5.0-flash", enabled: true },
+  { modelCode: "Wan2.7-Image", modelName: "Wan2.7-Image", enabled: true },
+]
+
 const DEFAULT_CATALOG = [
   { code: "moma_kimi_k3_1_pro", name: "Kimi-K3.1-Pro", lengthLimit: 40000 },
 ]
@@ -74,10 +79,33 @@ export async function startFakeUpstream(opts = {}) {
   const recordedRequests = []
   let chatHandler = opts.chat || null
   let configGetDown = false
+  let agentListDown = false
+  let authDown = false
   let rapidUploadEnabled = false
   let uploadDown = false
   let completeDown = false
   let memberList = opts.members || []
+  let modelsOverride = null
+  let agentModelsOverride = null
+  let configModelsOverride = null
+  let imageModelsOverride = null
+  const currentModels = () =>
+    modelsOverride || (typeof opts.models === "function" ? opts.models() : opts.models) || DEFAULT_MODELS
+  const currentAgentModels = () =>
+    agentModelsOverride ||
+    (typeof opts.agentModels === "function" ? opts.agentModels() : opts.agentModels) ||
+    currentModels()
+  const currentConfigModels = () =>
+    configModelsOverride ||
+    (typeof opts.configModels === "function" ? opts.configModels() : opts.configModels) ||
+    currentModels()
+  const currentImageModels = () =>
+    imageModelsOverride || (typeof opts.imageModels === "function" ? opts.imageModels() : opts.imageModels) || DEFAULT_IMAGE_MODELS
+  const modelEntriesOf = (modelList) =>
+    modelList.map((modelItem) => ({
+      ...modelItem,
+      modelCode: modelItem.modelCode || modelItem.modelType,
+    }))
   const server = http.createServer(async (requestObject, responseObject) => {
     if (requestObject.method === "OPTIONS") {
       responseObject.writeHead(204, { "access-control-allow-origin": "*" })
@@ -141,10 +169,18 @@ export async function startFakeUpstream(opts = {}) {
       )
     }
     if (path === "/user/getUser") {
+      if (authDown) {
+        responseObject.writeHead(406, { "content-type": "application/json" })
+        return responseObject.end(JSON.stringify({ success: false, code: "01000002", message: "鉴权失败" }))
+      }
       responseObject.writeHead(200, { "content-type": "application/json" })
       return responseObject.end(JSON.stringify({ success: true, data: { userDomainId: "u-test-1" } }))
     }
     if (path === "/api/adapter/assistant/agent/list") {
+      if (agentListDown) {
+        responseObject.writeHead(500, { "content-type": "application/json" })
+        return responseObject.end(JSON.stringify({ success: false, message: "agent list 暂时挂了" }))
+      }
       responseObject.writeHead(200, { "content-type": "application/json" })
       return responseObject.end(
         JSON.stringify({
@@ -152,10 +188,7 @@ export async function startFakeUpstream(opts = {}) {
           data: {
             agentList: [{
               agentId: "lingxi",
-              modelList: (opts.models || (() => DEFAULT_MODELS))().map((modelItem) => ({
-                ...modelItem,
-                modelCode: modelItem.modelCode || modelItem.modelType,
-              })),
+              modelList: modelEntriesOf(currentAgentModels()),
             }],
           },
         }),
@@ -171,14 +204,8 @@ export async function startFakeUpstream(opts = {}) {
         JSON.stringify({
           success: true,
           data: {
-            modelList: (opts.models || (() => DEFAULT_MODELS))().map((modelItem) => ({
-              ...modelItem,
-              modelCode: modelItem.modelCode || modelItem.modelType,
-            })),
-            imageModelInfoList: [
-              { modelCode: "Seedream-5.0-flash", modelName: "Seedream-5.0-flash", enabled: true },
-              { modelCode: "Wan2.7-Image", modelName: "Wan2.7-Image", enabled: true },
-            ],
+            modelList: modelEntriesOf(currentConfigModels()),
+            imageModelInfoList: currentImageModels(),
             modelThinkingStatus: true,
             networkSearchStatus: false,
           },
@@ -210,6 +237,24 @@ export async function startFakeUpstream(opts = {}) {
     },
     setModelsDown: (downFlagValue) => {
       configGetDown = !!downFlagValue
+    },
+    setAgentListDown: (downFlagValue) => {
+      agentListDown = !!downFlagValue
+    },
+    setAuthDown: (downFlagValue) => {
+      authDown = !!downFlagValue
+    },
+    setModels: (nextModelList) => {
+      modelsOverride = nextModelList || null
+    },
+    setAgentModels: (nextModelList) => {
+      agentModelsOverride = nextModelList || null
+    },
+    setConfigModels: (nextModelList) => {
+      configModelsOverride = nextModelList || null
+    },
+    setImageModels: (nextImageModelList) => {
+      imageModelsOverride = nextImageModelList || null
     },
     setUploadRapid: (rapidFlagValue) => {
       rapidUploadEnabled = !!rapidFlagValue

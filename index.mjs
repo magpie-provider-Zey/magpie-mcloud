@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import {
   accountModels,
   ensureUserId,
+  isCredentialFailure,
   resolveModelType,
   runWithAccountModel,
 } from "./src/account.mjs"
@@ -29,8 +30,11 @@ import {
   echoedModelOf,
   fallbackModels,
   fromAccountConfig,
+  isUnverifiedImageModel,
   isVerifiedImageModel,
+  knownPublicModelIdOf,
   modelRequestMatches,
+  publicModelIdOf,
   publicModelNameOf,
 } from "./src/models.mjs"
 import { DEFAULT_BUDGET, DEFAULT_HISTORY_BUDGET } from "./src/prompt.mjs"
@@ -465,16 +469,38 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
               if (blockedByCooldown) return blockedByCooldown
               const requestedImageCount = Math.max(1, Math.min(4, Number(imageBody.n) || 1))
               const requestedImageModel = String(imageBody.model || "").trim()
+              let resolvedImageModelId = ""
               if (requestedImageModel) {
                 let liveCatalog = {}
+                let disabledImageModels = []
                 try {
-                  liveCatalog = fromAccountConfig({
-                    models: await accountModels({ authorization: credential.authorization }),
-                  })
-                } catch {}
+                  const accountModelList = await accountModels({ authorization: credential.authorization })
+                  if (Array.isArray(accountModelList?.disabledImageModels)) {
+                    disabledImageModels = accountModelList.disabledImageModels
+                  }
+                  liveCatalog = fromAccountConfig({ models: accountModelList })
+                } catch (accountFailure) {
+                  if (Array.isArray(accountFailure?.disabledImageModels)) {
+                    disabledImageModels = accountFailure.disabledImageModels
+                  }
+                }
+                const requestedImageDisabled = disabledImageModels.some((disabledImageModel) =>
+                  modelRequestMatches({ code: disabledImageModel, kind: "image" }, requestedImageModel),
+                )
+                if (requestedImageDisabled) {
+                  return jsonError(400, `图片模型 ${requestedImageModel} 在当前账号已禁用或不可用`, CODES.invalidRequest)
+                }
                 const mergedCatalog = { ...fallbackModels(), ...liveCatalog }
                 const requestedEntry = findImageModelEntry(requestedImageModel, mergedCatalog)
                 if (!requestedEntry) {
+                  if (isUnverifiedImageModel(requestedImageModel)) {
+                    return jsonError(
+                      501,
+                      `暂不支持指定图片模型 ${requestedImageModel}：当前只实测可路由账号默认生图模型（${VERIFIED_IMAGE_MODEL_IDS.join("、")}）；未验证可路由的图片模型不会转发，以免模型归属失真`,
+                      CODES.notImplemented,
+                      "not_implemented",
+                    )
+                  }
                   return jsonError(400, `未知图片模型：${requestedImageModel}`, CODES.invalidRequest)
                 }
                 if (requestedEntry.capabilities?.output?.text) {
@@ -489,6 +515,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                     "not_implemented",
                   )
                 }
+                resolvedImageModelId = requestedEntry.id
               }
               try {
                 const userId = await ensureUserId({ authorization: credential.authorization })
@@ -517,10 +544,13 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                       : { url: imageItem.url, revised_prompt: prompt },
                   )
                 }
+                const responseModel = requestedImageModel
+                  ? resolvedImageModelId || publicModelIdOf(requestedImageModel)
+                  : knownPublicModelIdOf(generated.model)
                 return Response.json(
                   {
                     created: generated.created,
-                    ...(generated.model ? { model: generated.model } : {}),
+                    ...(responseModel ? { model: responseModel } : {}),
                     data: imageData,
                   },
                   { headers: imageIgnoredHeaders },
@@ -570,8 +600,14 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
             let userId
             let resolvedModelType = ""
             let requestedModelName = ""
+            let servedModelId = ""
+            let accountCatalog = null
             try {
               userId = await ensureUserId({ authorization: credential.authorization, signal: abortController.signal })
+              accountCatalog = await accountModels({
+                authorization: credential.authorization,
+                signal: abortController.signal,
+              }).catch(() => null)
               if (modelId) {
                 resolvedModelType = await resolveModelType({
                   authorization: credential.authorization,
@@ -579,19 +615,23 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   signal: abortController.signal,
                 })
                 if (resolvedModelType) {
-                  const accountCatalog = await accountModels({ authorization: credential.authorization }).catch(() => [])
-                  const matchingModel = accountCatalog.find(
+                  const matchingModel = accountCatalog?.find(
                     (modelItem) => modelItem.kind === "chat" && modelItem.code === resolvedModelType,
                   )
                   requestedModelName = publicModelNameOf(resolvedModelType, matchingModel?.name || "")
                 }
+                servedModelId = resolvedModelType ? publicModelIdOf(resolvedModelType) : publicModelIdOf(modelId)
+              } else if (accountCatalog) {
+                const currentModel =
+                  accountCatalog.find((modelItem) => modelItem.kind === "chat" && modelItem.current) ||
+                  accountCatalog.find((modelItem) => modelItem.kind === "chat")
+                servedModelId = currentModel ? publicModelIdOf(currentModel.code) : ""
               }
             } catch (errorObject) {
               return errorResponse(errorObject, { authorization: credential.authorization })
             }
 
             if (modelId && !resolvedModelType) {
-              const accountCatalog = await accountModels({ authorization: credential.authorization }).catch(() => null)
               if (accountCatalog) {
                 const mediaModel = accountCatalog.find((modelItem) => modelRequestMatches(modelItem, modelId))
                 if (mediaModel && mediaModel.kind !== "chat") {
@@ -707,6 +747,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                       requestedModel: modelId,
                       modelCode: resolvedModelType,
                       displayName: requestedModelName,
+                      currentModel: servedModelId,
                       upstreamModel: turnResult.model,
                     }),
                     choices: [
@@ -745,13 +786,22 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
             const textEncoder = new TextEncoder()
             let closed = false
             let streamUpstreamModel = ""
-            const streamModelOf = (fallbackUpstreamModel = "") =>
-              echoedModelOf({
+            let streamModelValue = ""
+            let streamModelLocked = false
+            const streamModelOf = (fallbackUpstreamModel = "") => {
+              if (streamModelLocked) return streamModelValue
+              const resolvedModelValue = echoedModelOf({
                 requestedModel: modelId,
                 modelCode: resolvedModelType,
                 displayName: requestedModelName,
+                currentModel: servedModelId,
                 upstreamModel: fallbackUpstreamModel || streamUpstreamModel,
               })
+              if (!resolvedModelValue) return ""
+              streamModelValue = resolvedModelValue
+              streamModelLocked = true
+              return streamModelValue
+            }
             const stream = new ReadableStream({
               async start(streamController) {
                 const writeText = (textChunk) => {
@@ -763,7 +813,20 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   }
                 }
                 const send = (frameObject) => writeText(`data: ${JSON.stringify(frameObject)}\n\n`)
-                const chunk = (deltaObject, finishReason = null) =>
+                let roleSent = false
+                const sendRoleChunk = () => {
+                  if (roleSent) return
+                  roleSent = true
+                  send({
+                    id: messageId,
+                    object: "chat.completion.chunk",
+                    created,
+                    model: streamModelOf(),
+                    choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }],
+                  })
+                }
+                const sendChunk = (deltaObject, finishReason = null) => {
+                  sendRoleChunk()
                   send({
                     id: messageId,
                     object: "chat.completion.chunk",
@@ -771,16 +834,17 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                     model: streamModelOf(),
                     choices: [{ index: 0, delta: deltaObject, finish_reason: finishReason }],
                   })
+                }
 
                 try {
-                  chunk({ role: "assistant", content: "" })
+                  if (servedModelId) sendRoleChunk()
                   const turnResult = await callTurn({
                     onModel: (upstreamModel) => {
                       streamUpstreamModel = upstreamModel
                     },
-                    onDelta: (textDelta) => chunk({ content: textDelta }),
+                    onDelta: (textDelta) => sendChunk({ content: textDelta }),
                     onReasoning: (reasoningDelta) =>
-                      chunk({ reasoning_content: reasoningDelta, reasoning: reasoningDelta }),
+                      sendChunk({ reasoning_content: reasoningDelta, reasoning: reasoningDelta }),
                   })
                   const failure = turnFailure(turnResult)
                   if (failure) {
@@ -796,12 +860,12 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                       }))
                       send(errorPayload)
                     } else {
-                      if (imageAnswer) chunk({ content: imageAnswer.content })
+                      if (imageAnswer) sendChunk({ content: imageAnswer.content })
                       else if (!turnResult.emitted && turnResult.text && turnResult.toolCalls.length === 0) {
-                        chunk({ content: turnResult.text })
+                        sendChunk({ content: turnResult.text })
                       }
                       turnResult.toolCalls.forEach((toolCall, toolIndex) =>
-                        chunk({
+                        sendChunk({
                           tool_calls: [
                             {
                               index: toolIndex,
@@ -812,7 +876,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                           ],
                         }),
                       )
-                      chunk({}, turnResult.toolCalls.length ? "tool_calls" : "stop")
+                      sendChunk({}, turnResult.toolCalls.length ? "tool_calls" : "stop")
                     }
                   }
                   send({
@@ -915,17 +979,25 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
       id: PROVIDER,
 
       async models(_provider, { auth } = {}) {
+        if (!readRawCredential(auth)) return fallbackModels()
         const credentialState = credentialOf(auth)
-        if (!credentialState.ok) return fallbackModels()
-        if (isExpired(credentialState.credential)) {
-          throw Object.assign(new Error("灵犀令牌已过期：重新登录云盘，粘一条新的 Basic 令牌"), { signIn: "expired" })
+        if (!credentialState.ok) {
+          throw Object.assign(new Error("灵犀令牌已过期或不可用：重新登录云盘，粘一条新的 Basic 令牌"), {
+            signIn: "expired",
+          })
         }
         try {
           const models = await accountModels({ authorization: credentialState.credential.authorization })
           const catalog = fromAccountConfig({ models })
-          return Object.keys(catalog).length ? catalog : fallbackModels()
-        } catch {
-          return fallbackModels()
+          if (!Object.keys(catalog).length) throw new Error("账号目录没有可用模型")
+          return catalog
+        } catch (errorObject) {
+          if (isCredentialFailure(errorObject)) {
+            throw Object.assign(new Error(String(errorObject?.message || "灵犀令牌失效：重新登录云盘")), {
+              signIn: "expired",
+            })
+          }
+          throw errorObject
         }
       },
     },

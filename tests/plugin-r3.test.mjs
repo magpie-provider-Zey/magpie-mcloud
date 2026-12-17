@@ -303,7 +303,7 @@ test("冷却过期：冷却期内不发上游，到期后自动恢复", async ()
   resetAccountCooldowns()
 })
 
-test("流式：同一流中真实换模型，前后帧分别用对应上游模型，末帧跟随最新模型", async () => {
+test("流式：同一流中真实换模型，所有内容帧与末帧统一回显请求公开模型 id", async () => {
   fakeUpstream.setChatHandler((_requestBody, _requestObject, responseObject) => {
     responseObject.writeHead(200, { "content-type": "text/event-stream" })
     responseObject.write(frame("前半", { modelType: "huoshan_deepseek_v4_1_flash" }))
@@ -315,15 +315,17 @@ test("流式：同一流中真实换模型，前后帧分别用对应上游模�
     `${loader.baseURL}/chat/completions`,
     chatInit({ model: "huoshan_deepseek_v4_1_flash", stream: true, messages: [{ role: "user", content: "hi" }] }),
   )
-  const sseEvents = parseSseEvents(await fetchResponse.text())
+  const rawText = await fetchResponse.text()
+  const sseEvents = parseSseEvents(rawText)
   const contentEvents = sseEvents.filter((eventItem) => eventItem.choices?.[0]?.delta?.content)
   assert.equal(contentEvents.length, 2)
-  assert.equal(contentEvents[0].model, "deepseek-v4.1-flash-1017", "换模型前的帧回显请求模型对应的公开 id")
-  assert.equal(contentEvents[1].model, "blian_qwen38_flash", "换模型后的帧用上游实际模型")
+  assert.equal(contentEvents[0].model, "deepseek-v4.1-flash-1017", "换模型前的帧回显请求公开 id")
+  assert.equal(contentEvents[1].model, "deepseek-v4.1-flash-1017", "换模型后的帧仍回显请求公开 id")
   const finalUsageEvent = sseEvents.find(
     (eventItem) => Array.isArray(eventItem.choices) && eventItem.choices.length === 0 && eventItem.usage,
   )
-  assert.equal(finalUsageEvent.model, "blian_qwen38_flash")
+  assert.equal(finalUsageEvent.model, "deepseek-v4.1-flash-1017")
+  assert.ok(!rawText.includes("blian_qwen38_flash"), "响应不能泄漏换模型后的 raw id")
 })
 
 test("账号级节流接入：MCLOUD_REQUEST_INTERVAL_MS 开启后同账号请求按间隔起步", async () => {

@@ -53,8 +53,8 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 
 每行一个 `data: {…}`。`flowResult.outContent` 与 `reasoningContent` 是**增量**，拼接才是全文（实测 60 帧拼出完整回答，见 `captures/chat-text.sse`）。收尾看 `finishReason:"stop"` 或 `isTypeWriteEnd`。
 
-流式收尾与超时：`readSse` 支持多行 `data:` 拼接；收到 `finishReason:"stop"` / `isTypeWriteEnd` 或 `data: [DONE]` 后立即停止读取并取消上游 reader，不等连接关闭。默认首包 60 秒、空闲 120 秒超时（超时 504 `upstream_timeout`），不再有 300 秒整请求硬上限。
-响应 `model` 回显规则：`flowResult.modelType` 与请求等价（目录 id / 旧 id 别名 / 上游 code / 显示名）时回显目录公开 id（请求为 raw api.id 或带 `mcloud/` 前缀时同样归一为公开 id）；真实换模型或未知值原样透传上游实际值；流式 delta 帧、收尾帧与非流式同一规则。思考内容同时写 `reasoning_content` 与 `reasoning`。
+流式收尾与超时：`readSse` 支持多行 `data:` 拼接；收到 `finishReason:"stop"` / `isTypeWriteEnd` 或 `data: [DONE]` 后立即停止读取并取消上游 reader，不等连接关闭。无尾换行的最后一行在 done 分支处理后清空缓冲（避免纯文本/JSON/SSE 回调两次导致文本与 usage 翻倍）；缺 content-type 或 `text/plain` 响应按 SSE/JSON/纯文本分类，`data:`/`:` 开头普通文本按纯文本保留，不误判为 SSE、不追加 `[DONE]`、usage 不变。默认首包 60 秒、空闲 120 秒超时（超时 504 `upstream_timeout`），不再有 300 秒整请求硬上限。
+响应 `model` 回显规则：统一改写为请求的公开模型 id（公开 id / 旧 id 别名 / 上游 code / 显示名 / `mcloud/` 前缀都归一；请求未带 model 时用解析到的当前模型公开 id）；上游帧缺 `modelType` 时不返回空串，回退请求/当前模型公开 id；流中换模型、未知上游值也不透传 raw id，首个 role 帧、delta/reasoning/tool 帧、收尾 usage 帧与非流式同一规则。思考内容同时写 `reasoning_content` 与 `reasoning`。
 
 | 字段 | 含义 | 来源 |
 |---|---|---|
@@ -158,25 +158,25 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 
 套餐：`POST …/isbo2/openApi/queryUserBenefits {account:{userDomainId}, isNeedBenefit:0}` 可用同一 Basic 令牌调用，返回 `userSubMemberList[]`，每项有 `memberLevel` / `memberLvName` / `chargingPolicyList[0].prodName`。本账号返回空列表（无付费会员），卡片不写 `plan`；有值时 `plan` 取 `memberLvName`。
 
-扣费：`queryMonthlyTokenConsumption {account:{userDomainId}}` 返回 `{month, totalTokens}`，与 `benefitUsed` 同值。实测（2026-12-14）：DeepSeek-V4.1-Flash 一轮 999 字正文 + 4803 字思考、Qwen3.8-Max 一轮 1499 字 + 18279 字思考，`benefitUsed` 与 `totalTokens` 前后都是 26760（中间等待 65 秒）。`agent/list` 全部模型 `paid:false`、`tokenRatio:null`。聊天扣费因此不可实测，模型不写 `rate`，也不标 `free`。
+扣费：`queryMonthlyTokenConsumption {account:{userDomainId}}` 返回 `{month, totalTokens}`，与 `benefitUsed` 同值。实测（2026-12-14）：DeepSeek-V4.1-Flash 一轮 999 字正文 + 4803 字思考、Qwen3.8-Max 一轮 1499 字 + 18279 字思考，`benefitUsed` 与 `totalTokens` 前后都是 26760（中间等待 65 秒）。`agent/list` 全部模型 `paid:false`、`tokenRatio:null`。`tokenRatio` 为 null 不写 `rate`；`paid:false` 按上游字段写 `free:true`（扣费实测为 0 与之一致）；不写静态倍率表。
 
 窗口：有总量与已用 → 画条并给 `marker`；只有剩余 → 余额窗口；授予 0 → 「已用尽 / 无可用额度」。判定见 `src/usage.mjs`。
 
 ## 八、模型与对账
 
-上游目录：`agent/list.modelList` 13 个聊天模型 + `config/get.imageModelInfoList` 2 个图片模型（Seedream-5.0-flash、Wan2.7-Image）。`provider.models` 条数 = 15。
+上游目录：`agent/list.modelList` 13 个聊天模型 + `config/get.imageModelInfoList` 2 个图片模型（Seedream-5.0-flash、Wan2.7-Image）；实际只列 13 聊天 + 1 个实测可路由图片（Seedream），`Wan2.7-Image` 不列，`provider.models` 条数 = 14。`agent/list.modelList` 非空优先；缺失、为空或过滤后无有效条目时回退 `config/get.modelList`（回退仍过滤明确禁用项）；`config/get` 失败不拖垮聊天白名单；两路都没有可用模型且无错误才报 502；图片过滤分两层：`accountModels()` 从 `imageModelInfoList` 映射时过滤明确禁用项（`enabled:false`/`enable:false`/`disabled:true`/`available:false`/`unavailable:true`，布尔值 trim/lower、字段名大小写兼容）与未实测可路由项，并保留 `tag` 字段；`fromAccountConfig()` 构建目录时再过滤明确禁用项（字段同上）且图片要求 `api.id` 在 `VERIFIED_IMAGE_MODEL_IDS`，并复核目录携带的 `disabledModels`/`disabledImageModels` 禁用集合，图片 `tag` 裁剪到 ≤16 字且代理对安全；过滤为空不回退禁用或未验证图片，已禁用图片模型在请求入口本地拦截；`provider.models` 仅无凭据时用兜底表，鉴权失败报 signIn expired；上游 200 但全部模型禁用时标记 `allModelsDisabled` 并抛 403，不回退 last-good；仅上游故障才回退 last-good（`stale`），回退保留本次明确禁用集合并从 stale 目录剔除禁用聊天/图片，全部被禁用时抛错；`provider.models` 与 loader 继续本地拦截。
 
 | 项 | 结论 | 来源 |
 |---|---|---|
-| 真实 id / 名称 | 上游 `modelCode` / `description`；对外公开 id 用干净 slug 并与显示名一一对应：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（DeepSeek V4.1 Flash 1017）、`huoshan_glm_5_3` → `glm-5.3`（GLM-5.3），`api.id` / `apiId` 保留上游真实 id；旧 id 仍作请求别名兼容但不列在模型表 | 接口字段 + 宿主 rawId/tell 显示规则 |
-| 生图模型目录 id | `kind=image` 且 id 不含 `image`（大小写不敏感）时目录键/id 加 `-image` 后缀，如 `Seedream-5.0-flash` → `Seedream-5.0-flash-image`；`api.id` / `apiId` 保留上游真实 id；名称不变；`fallbackModels()` 与 `fromAccountConfig()` 同一规则，`provider.models` 与 `/v1/models` 都用这个目录 id | 宿主 DrawsID 路由要求（含 `image`） |
-| 生图请求模型解析 | `/v1/images/generations` 接受已实测可路由的账号默认生图模型别名（`Seedream-5.0-flash-image`、`mcloud/Seedream-5.0-flash-image`、`Seedream-5.0-flash`）；上游请求体无模型字段（见三），固定走账号默认生图模型。`Wan2.7-Image` 等未验证可路由的图片模型返回 501 `not_implemented`，不发上游；响应 `model` 只写上游 `flowResult.modelType`，上游没报就不写（不再回显请求模型） | 真机复测（Seedream）+ 代码审查 |
-| `limit.context` | `maxInputLength`（Qwen 系 800000，DeepSeek/GLM/豆包 40000，九天 9000） | 接口字段 |
-| `limit.output` | 32768 | 实测下界：DeepSeek-V4.1-Flash 单轮输出 133346 字符、`finishReason:"stop"`（2026-12-13），约 33k token |
+| 真实 id / 名称 | 上游 `modelCode` / `description`；对外公开 id 全部用干净 slug 并与稳定显示名一一对应：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（DeepSeek V4.1 Flash 1017）、`huoshan_glm_5_3` → `glm-5.3`（GLM-5.3）、`blian_qwen38_max` → `qwen3.8-max`（Qwen3.8-Max）等 13 聊天 + Seedream；`api.id` / `apiId` 保留上游真实 id；旧 code 与旧 description（如 `豆包-2.0-Lite`、`九天大模型`、`DeepSeek-V4.1-Flash`）作请求别名，不列在模型表；显示名去掉非字母数字后包含公开 id 字母数字串，前端不触发 rawId | 接口字段 + 宿主 rawId/tell 显示规则 |
+| 生图模型目录 id | `kind=image` 且 id 不含 `image`（大小写不敏感）时目录键/id 加 `-image` 后缀，如 `Seedream-5.0-flash` → `Seedream-5.0-flash-image`；`api.id` / `apiId` 保留上游真实 id；名称取稳定 `Seedream-5.0-flash Image`（含 id 字母数字串）；`fallbackModels()` 与 `fromAccountConfig()` 同一规则；过滤职责：`accountModels()` 负责从上游 `imageModelInfoList` 映射时过滤明确禁用项（`enabled:false`/`enable:false`/`disabled:true`/`available:false`/`unavailable:true`，布尔值 trim/lower、字段名大小写兼容）与未实测可路由图片并保留 `tag`，`fromAccountConfig()` 负责目录层再过滤禁用项（字段同上）且图片只留 `api.id` 在 `VERIFIED_IMAGE_MODEL_IDS` 的项，并把已有 `tag` 裁剪到 ≤16 字；已知未验证限制：目录 id 与显示名均含上游 raw id `Seedream-5.0-flash` 子串，因兼容保留，宿主是否按 rawId 规则标记未验证，不猜宿主规则改动 | 宿主 DrawsID 路由要求（含 `image`） |
+| 生图请求模型解析 | `/v1/images/generations` 接受已实测可路由的账号默认生图模型别名（`Seedream-5.0-flash-image`、`mcloud/Seedream-5.0-flash-image`、`Seedream-5.0-flash`）；上游请求体无模型字段（见三），固定走账号默认生图模型。`Wan2.7-Image` 等未验证可路由的图片模型返回 501 `not_implemented`，不发上游；响应 `model` 统一为请求公开图片模型 id，上游 raw `flowResult.modelType` 经目录身份映射不透传；未带请求且上游未报时省略 | 真机复测（Seedream）+ 代码审查 |
+| `limit.context` | `maxInputLength`（Qwen 系 800000，DeepSeek/GLM/豆包 40000，九天 9000）；真实 ≥1,000,000 时 `limit.context` 统一写 1000000（前端 ctxShort 显示 1M，不写 1,048,576 变 1.0M）；<1,000,000 保留真实值。模型 `tag`：<1M 写 `Math.round(context/1000)+"K"`（800K/40K/9K），已有 tag 合并 `上下文 · 原tag`；已有 tag（含合并、≥1M 与图片模型分支）统一裁剪到 ≤16 字且不拆代理对；≥1M 不写 K tag；图片模型不写 limit | 接口字段 + 宿主 ctxShort/modelTag 规则 |
+| `limit.output` | 32768（上游 `maxOutputLength` 等有值时用上游值；否则仅 context ≥ 32768 时回退写 32768，九天 context 9000 不写） | 实测下界（文档记录，非上游字段）：0.1.25 基线 2026-12-13 DeepSeek-V4.1-Flash 单轮输出 133346 字符、`finishReason:"stop"`，约 33k token，保守取 32768 |
 | `capabilities.toolcall` | 按模型实测 | 实测（2026-12-13，见 `reconcile.md`） |
 | `capabilities.input.image` | true | 真图实测（含 URL 与 data URI） |
 | 能力字段五键 | `input` 与 `output` 都显式写全 `text/image/audio/video/pdf`；缺失项写 `false` | 宿主契约 1.4 |
-| `rate` / 倍率 | 不写 | `tokenRatio` 全为 null；扣费实测为 0（见七） |
+| `rate` / 倍率 | `tokenRatio` 为正数才写 `rate`；`paid:false` 写 `free:true`，`paid:true`/缺失不猜 | `tokenRatio` 全为 null；扣费实测为 0（见七） |
 | 视频模型 | 不列 | 见下节：契约不完整、账号额度不够 |
 | 白名单外模型 | `01000001`，如 Kimi、MiniMax、R1 系列 → 不列 | 实测（2026-11-29） |
 
@@ -244,7 +244,7 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 |---|---|
 | 流式对话、思考内容 | 已实现，真实账号实测 |
 | 工具调用（提示词模拟） | 已实现，真实账号实测；本轮补一次性 `request_id` 与历史标签转义契约（单元测试覆盖） |
-| 图片生成 `/v1/images/generations` | 已实现，真实账号实测（Seedream 返回 2 张，按 `n` 截取）；当前仅 `Seedream-5.0-flash` 实测可路由，`Wan2.7-Image` 等未验证模型返回 501；响应 `model` 只报上游 `modelType` |
+| 图片生成 `/v1/images/generations` | 已实现，真实账号实测（Seedream 返回 2 张，按 `n` 截取）；当前仅 `Seedream-5.0-flash` 实测可路由，`Wan2.7-Image` 等未验证模型返回 501；响应 `model` 统一为请求公开图片模型 id，不透传上游 raw |
 | `chat` 里要求画图 | 已实现两段式，真实账号实测 |
 | 视觉（data URI / 公网 URL） | 已实现，真实账号实测；工具结果图片迁移到工具结果后的 user 消息并上传附件 |
 | PDF / Word | 已实现，真实账号实测 |

@@ -11,7 +11,7 @@ Provider plugin for the China Mobile Cloud Disk AI named Lingxi. Read [docs/prot
 5. Do not copy code from other projects. Write every line here.
 6. Treat this directory as a live plugin directory. A file write starts a hot reload and stops running requests. Make a worktree first. Merge with `git merge --ff-only` after the tests pass.
 7. Keep request state in parameters. Modules hold caches only. A new cache must key on the token.
-8. Write only confirmed values into capability fields. Set `limit.context` from `maxInputLength` and `limit.output` from the measured lower bound (32768). Report no quota that you cannot read.
+8. Write only confirmed values into capability fields. Set `limit.context` from `maxInputLength` (values >= 1000000 are written as 1000000; lower values also get a K model tag; existing tags are clipped to 16 UTF-16 units without splitting surrogate pairs). Set `limit.output` from the measured lower bound (32768; source: `docs/protocol.md` section 8, baseline record of 2026-12-13 DeepSeek-V4.1-Flash single turn of 133346 characters with `finishReason:"stop"`, about 33k tokens; not an upstream field) only when `limit.context` is at least 32768. Report no quota that you cannot read.
 
 ## Layout
 
@@ -62,7 +62,7 @@ node tools/gen-package.mjs
 - Concurrency: 1, 2, 3, 4, 5 and 6 parallel turns all passed with a real token. The default cap is 20, set by `magpie.maxConcurrency` in `package.json`.
 - The plugin declares no options. Web search is always on. Thinking follows the model capability bit `enableSetThinking`. There are no reasoning levels.
 - The upstream model is account state. A turn that needs a model switch waits in a per-account queue. Same-model turns do not wait.
-- The account whitelist has 13 chat models plus 2 image models. Video models exist in the account list. The create and query contracts are measured, but the success `file` shape and download field are not, and the balance is below the cheapest video price. Keep video models out of `provider.models` and do not implement `/v1/videos` from guesses.
+- The account whitelist has 13 chat models plus 2 image models. Only the verified routable image model (`Seedream-5.0-flash`) is listed; `Wan2.7-Image` stays out of `provider.models` and answers 501. Video models exist in the account list. The create and query contracts are measured, but the success `file` shape and download field are not, and the balance is below the cheapest video price. Keep video models out of `provider.models` and do not implement `/v1/videos` from guesses.
 - Chat models have no rate: `tokenRatio` is null, `paid` is false, and two measured turns changed neither `benefitUsed` nor `totalTokens`. Do not write a static rate table.
 - Member plan comes from `queryUserBenefits` (`userSubMemberList[].memberLvName`). An empty list means no plan.
 - Validate PNG chunk structure and CRC before upload. Recompute CRCs when the structure is intact. Return 400 for a broken PNG file.

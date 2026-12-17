@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## 0.1.25-local.20261218-r7 — 2026-12-18 定点修复（全禁用不回退 last-good、无尾换行 SSE、enable:false、Seedream 限制）
+
+改了什么：
+- last-good 与显式禁用（`src/account.mjs`、`src/models.mjs`）：`accountModels` 收集本次明确禁用集合（聊天 + 图片，字段 `enabled`/`enable`/`disabled`/`available`/`unavailable`，布尔值 trim/lower、字段名大小写兼容）；上游 200 但全部模型禁用时标记 `allModelsDisabled` 并抛 403，不回退旧目录；仅上游故障回退 last-good（`stale`），回退保留本次明确禁用集合并从 stale 目录剔除禁用项，全部被禁用则抛错；`fromAccountConfig` 再读取目录携带的 `disabledModels`/`disabledImageModels` 过滤，`provider.models` 与 loader（聊天 404、图片 400）继续本地拦截禁用模型。
+- SSE 无尾换行（`src/protocol.mjs`、`src/chat.mjs`）：`readSse` 的 done 分支处理 `lineBuffer` 后清空并 flush decoder，避免无尾换行纯文本/JSON/SSE 被处理两次导致文本与 usage 翻倍；缺 content-type 或 `text/plain` 响应按 SSE/JSON/纯文本分类，JSON 与纯文本单次处理，`data:`/`:` 开头普通文本不被误判为 SSE，纯文本不追加 `[DONE]`，usage 不变。
+- 公开模型与文档：`isModelExplicitlyDisabled` 补 `enable:false`；复核 Seedream 公开 id/显示名与 raw id 子串重叠，无法在不破坏兼容下消除，保留并在测试与文档明确记为未验证限制（不猜宿主规则改动）；README、`docs/parity.md`、`docs/protocol.md`、NOTICE 同步（修复前实际测试 325 项，原文档写 318）。
+- 测试：新增 `tests/plugin-r6.test.mjs` 缺 content-type 无尾换行与 fake-upstream last-good 全禁用/部分故障回归；`tests/account.test.mjs` 增全禁用与部分故障回退；`tests/protocol.test.mjs` 增无尾换行只回调一次与响应分类；`tests/plugin-r5.test.mjs` 增 Seedream 重叠限制记录。
+
+怎么验证：
+- `npm test`：333 项全部通过，0 失败，0 skipped，exit 0（修复前基线 325 项 + 新增 8 项）。
+- `npm run check`：18 项全部通过，exit 0。
+- 证据档位：单元/端到端 mock 实跑 + 静态审查；未重载插件，实机未验证。
+
+未验证：
+- 未执行 magpie 命令、未同步安装目录、未重启网关、未发真实上游请求。
+- Seedream 显示名与公开 id 含上游 raw id 子串，在宿主 rawId/tell 规则下的实际展示未验证。
+
+## 0.1.25-local.20261218-r6 — 2026-12-18 上下文 tag/1M 归一、账号可用性过滤与回显公开 id 统一
+
+改了什么：
+- 上下文与 tag（`src/models.mjs`）：新增 `CONTEXT_MILLION`、`MODEL_TAG_MAX_LENGTH`、`contextTagOf`；真实上下文 ≥1,000,000 时 `limit.context` 统一写 `1000000`（前端 ctxShort 显示 1M，不写 1,048,576 变 1.0M）且不加 K tag；0 < context < 1,000,000 保留真实 `limit.context` 并写模型 `tag = Math.round(context/1000)+"K"`（800K/40K/9K），已有 tag 合并为 `上下文 · 原tag`；已有 tag（含满 1M 与图片模型分支）统一裁剪到 ≤16 字且不拆代理对；不贴可用性/营销标签；图片模型不写 limit。`limit.output` 沿用基线实测下界 32768（来源见 `docs/protocol.md` 八：2026-12-13 DeepSeek-V4.1-Flash 单轮 133346 字符、`finishReason:"stop"`，约 33k token；非上游字段），上游 `maxOutput*` 有值才用上游值，否则仅在 context ≥ 32768 时回退写 32768（九天不写）。
+- 公开 id 与显示名：`PUBLIC_MODEL_IDENTITIES` 扩展到全部 13 聊天 + 1 可路由图片模型；新增干净 slug `qwen3.8-max/flash`、`qwen3.7-plus`、`qwen3.6-plus`、`qwen3.5-plus`、`deepseek-v4-pro/flash`、`doubao-2.0-lite/mini`、`glm-5.2`，`jiutian` 稳定显示名 `Jiutian 九天大模型`，Seedream 目录 id `Seedream-5.0-flash-image` 显示名 `Seedream-5.0-flash Image`；显示名均包含公开 id 字母数字串（前端不触发 rawId）；旧 code 与旧 description 作请求别名；`modelRequestMatches`/`apiModelIdOf` 改为大小写与标点容错并覆盖全部模型。`paid:false` 映射 `free:true`，`tokenRatio` 正数才写 `rate`。
+- 可用性（`src/account.mjs`、`index.mjs`、`src/models.mjs`）：`agent/list.modelList` 非空优先；缺失、为空或过滤后无有效条目时回退 `config/get.modelList`；两路用 `Promise.allSettled`，`config/get` 失败不拖垮 `agent/list` 聊天白名单；两路都没有可用模型且无错误才报 502；`fromAccountConfig` 与 `accountModels` 过滤未实测可路由图片模型（`Wan2.7-Image` 不列，请求仍返回 501；图片过滤为空不回退未验证条目）；`provider.models` 仅无凭据时返回兜底表，有凭据鉴权失败抛 `signIn: "expired"`，上游故障用 last-good 或抛错，不再用静态表掩盖账号限制。
+- 回显（`src/models.mjs`、`index.mjs`）：`echoedModelOf` 始终改写为请求/解析/当前模型的公开 id，绝不透传上游 raw id 或未知值；流式首个 role 帧、delta/reasoning/tool 帧、收尾 usage 帧与非流式 JSON 全部一致；请求未带 model 时用账号当前模型公开 id；上游帧缺 `modelType` 时回退请求/当前模型公开 id，流式模型值不锁空串；按显示名/旧别名/raw `api.id`/`mcloud/` 前缀请求都归一；图片响应 `model` 统一为请求公开图片模型 id，未带请求且上游未报时省略。
+- 测试与检查：新增 `tests/plugin-r5.test.mjs`（10 项：上下文/tag 与长 tag 裁剪、全量公开身份、免费/倍率、显示名与别名回显、流中换模型/工具帧、未带 model 与缺 modelType 回退、图片响应、provider.models 鉴权/失败/last-good）；`tests/account.test.mjs` 增 4 项目录来源/过滤/错误优先级测试；更新 `tests/plugin.test.mjs`、`plugin-r2/r3/r4.test.mjs` 旧断言；`tools/check.mjs` 增至 18 项（limit/output 约束、全量身份映射、上下文 tag/1M 规则与代理对安全、图片可路由校验）。
+- 文档：README 模型表与环境/回显说明、`docs/protocol.md` 四/八/十二节、`docs/parity.md` 模型目录行同步；保留 README 顶部本地居中 logo。
+
+怎么验证：
+- `node --test`：325 项全部通过，0 失败，0 skipped，exit 0（原文档写 318，按实际校正）。
+- `node tools/check.mjs`：18 项全部通过，exit 0。
+- `node --check index.mjs`、`node --check src/*.mjs`：全部 exit 0。
+- 证据档位：单元/端到端 mock 实跑 + 静态审查；未重载插件，实机未验证。
+
+未验证：
+- 未执行 `magpie plugin off/on`、未重启网关、未 reload、未发真实上游请求；运行中的 3425 是否加载新代码未验证。
+- 未在真实账号复验：新公开 id/显示名在 magpie 前端标签与上下文徽章的渲染、`paid:false`→免费徽章的宿主显示、真实 401/500 下的 provider.models 行为。
+
 ## 0.1.25-local.20261217-r5 — 2026-12-17 公开模型 id 清理与 model 回显归一（同步自安装目录）
 
 改了什么：

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { appendDelta, parseFrame, readSse } from "../src/protocol.mjs"
+import { appendDelta, classifyResponseText, parseFrame, readSse } from "../src/protocol.mjs"
 
 const upstreamFrame = (outContent, extra = {}) =>
   JSON.stringify({ success: true, data: { flowResult: { outContent, ...extra }, sessionId: "s", dialogueId: "d" } })
@@ -144,6 +144,47 @@ test("readSse：空闲超时抛 504 TimeoutError 并取消 reader", async () => 
   assert.equal(caughtError?.status, 504)
   assert.match(caughtError?.message, /没有新数据/)
   assert.equal(cancelCalled, true)
+})
+
+test("readSse：无尾换行的纯文本只回调一次，文本不翻倍", async () => {
+  const textEncoder = new TextEncoder()
+  const responseBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(textEncoder.encode("直接回答"))
+      controller.close()
+    },
+  })
+  const receivedPayloads = []
+  await readSse(responseBody, (ssePayload) => receivedPayloads.push(ssePayload))
+  assert.deepEqual(receivedPayloads, ["直接回答"])
+})
+
+test("readSse：无尾换行的 JSON 与 data: SSE 负载各只回调一次", async () => {
+  const textEncoder = new TextEncoder()
+  const payloadText = JSON.stringify({ success: true, data: { flowResult: { outContent: "一次" } } })
+  const bodyOfText = (rawText) =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(textEncoder.encode(rawText))
+        controller.close()
+      },
+    })
+  for (const rawText of [payloadText, `data: ${payloadText}`]) {
+    const receivedPayloads = []
+    await readSse(bodyOfText(rawText), (ssePayload) => receivedPayloads.push(ssePayload))
+    assert.deepEqual(receivedPayloads, [payloadText], rawText)
+  }
+})
+
+test("classifyResponseText：区分 SSE、JSON 与 data:/: 开头纯文本", () => {
+  const payloadText = JSON.stringify({ success: true, data: { flowResult: { outContent: "一次" } } })
+  assert.equal(classifyResponseText(`data: ${payloadText}`), "sse")
+  assert.equal(classifyResponseText("data: [DONE]"), "sse")
+  assert.equal(classifyResponseText(payloadText), "json")
+  assert.equal(classifyResponseText("data: 普通文本"), "plain")
+  assert.equal(classifyResponseText(": 普通文本"), "plain")
+  assert.equal(classifyResponseText("普通文本"), "plain")
+  assert.equal(classifyResponseText(""), "empty")
 })
 
 test("readSse：首包超时先触发，不等空闲超时", async () => {

@@ -22,7 +22,7 @@
 | 16 | 额度主源 `queryAvailableBenefitV2` / RHR135 | `src/usage.mjs` | 一致 | 补 `marker` |
 | 17 | 接口无套餐等级字段 | `index.mjs:usage` | 不一致（旧版把 provider 名当 `plan`） | 删除 `plan`/`until`/`renew` |
 | 18 | 目录 13 聊天 + 2 图片 | `src/account.mjs:accountModels` | 不一致（旧版多出 3 个视频 + 1 个发明 id） | 删除 `happyhorse-1.1-r2v` 与视频 |
-| 19 | `limit.output` 必须有值 | `src/models.mjs:CHAT_OUTPUT_LIMIT` | 不一致（旧版 0） | 32768（实测下界） |
+| 19 | `limit.output` 必须有值 | `src/models.mjs:CHAT_OUTPUT_LIMIT` | 不一致（旧版 0） | 32768（实测下界，来源见 `docs/protocol.md` 八：2026-12-13 DeepSeek-V4.1-Flash 单轮 133346 字符、`finishReason:"stop"`，非上游字段） |
 | 20 | 上游没有推理档位 | `src/models.mjs:modelEntry` | 不一致（旧版 fake low/medium/high） | 删除 `variants` |
 | 21 | `01000001` 是通用参数错误 | `src/errors.mjs:errorResponse` | 不一致（旧版一律 404） | 文案点名模型才 404，否则 400 |
 | 22 | 无浏览器时给可粘贴的登录路径 | `index.mjs:pasteBackFlow`、`粘贴令牌` 方法 | 不一致（旧版直接 failed） | 新增 code 回调与令牌校验 |
