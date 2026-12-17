@@ -1,0 +1,23 @@
+{
+  "endpoint": "/api/videosec/videocreation/task/query",
+  "request": { "userId": "<userDomainId>", "channelId": "101", "taskId": "1321067782028359821" },
+  "response": {
+    "success": true,
+    "code": "0000",
+    "data": {
+      "taskId": "1321067782028359821",
+      "taskStatus": 3,
+      "progress": 0,
+      "file": null,
+      "errorCode": "10000007",
+      "errorMessage": "您的Token不足，保存失败请订阅后再试",
+      "consumedTotalTokens": null,
+      "lingXiErrorMessage": "您的Token不足, 请订购后再试"
+    }
+  },
+  "notes": [
+    "缺少 channelId 时返回：渠道id不能为空",
+    "batchGet 需要 taskIdList；myWorks 返回 {nextPageCursor, totalCount, videoCardList[]}",
+    "成功态 taskStatus 0/1/2 与 file 结构未核实（账号余额不足，无法生成成功任务）"
+  ]
+}

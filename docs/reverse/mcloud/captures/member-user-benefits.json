@@ -1,0 +1,13 @@
+{
+  "endpoint": "https://ypqy.mcloud.139.com/isbo2/openApi/queryUserBenefits",
+  "request": { "account": { "userDomainId": "<userDomainId>" }, "isNeedBenefit": 0 },
+  "response": {
+    "result": { "resultCode": "0", "resultDesc": "SUCCESS" },
+    "userSubMemberList": []
+  },
+  "notes": [
+    "空列表 = 本账号没有付费会员，卡片不写 plan",
+    "有会员时每项含 memberLevel / memberLvName / chargingPolicyList[0].prodName；插件取 memberLvName",
+    "缺 isNeedBenefit 时返回 resultCode 1909011500: Input parameter enum value is error: isNeedBenefit is null"
+  ]
+}

@@ -1,0 +1,119 @@
+{
+ "count": 15,
+ "models": [
+  {
+   "code": "blian_qwen38_max",
+   "name": "Qwen3.8-Max",
+   "kind": "chat",
+   "context": 800000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "huoshan_deepseek_v4_1_flash",
+   "name": "DeepSeek-V4.1-Flash",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": false,
+   "rate": null
+  },
+  {
+   "code": "huoshan_glm_5_3",
+   "name": "GLM-5.3",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": false,
+   "rate": null
+  },
+  {
+   "code": "blian_qwen38_flash",
+   "name": "Qwen3.8-Flash",
+   "kind": "chat",
+   "context": 800000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "blian_deepseek_v4_pro",
+   "name": "DeepSeek-V4-Pro",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "blian_deepseek_v4_flash",
+   "name": "DeepSeek-V4-Flash",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "blian_qwen37_plus",
+   "name": "Qwen3.7-Plus",
+   "kind": "chat",
+   "context": 800000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "blian_qwen36_plus",
+   "name": "Qwen3.6-Plus",
+   "kind": "chat",
+   "context": 800000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "blian_qwen35_plus",
+   "name": "Qwen3.5-Plus",
+   "kind": "chat",
+   "context": 800000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "vlm_huoshan_2_0_lite_thinking_vision",
+   "name": "豆包-2.0-Lite",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "vlm_huoshan_2_0_mini_thinking_vision",
+   "name": "豆包-2.0-Mini",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "moma_glm_5_2",
+   "name": "GLM-5.2",
+   "kind": "chat",
+   "context": 40000,
+   "thinking": true,
+   "rate": null
+  },
+  {
+   "code": "jiutian",
+   "name": "九天大模型",
+   "kind": "chat",
+   "context": 9000,
+   "thinking": false,
+   "rate": null
+  },
+  {
+   "code": "Seedream-5.0-flash",
+   "name": "Seedream-5.0-flash",
+   "kind": "image"
+  },
+  {
+   "code": "Wan2.7-Image",
+   "name": "Wan2.7-Image",
+   "kind": "image"
+  }
+ ]
+}

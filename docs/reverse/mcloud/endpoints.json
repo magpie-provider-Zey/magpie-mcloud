@@ -1,0 +1,251 @@
+{
+  "provider": "mcloud",
+  "app": {
+    "name": "中国移动云盘 Android",
+    "version": "13.4.2",
+    "build": "30134229",
+    "download": "https://yun.mcloud.139.com/mCloud/mCloud_13.4.2_30134229_000.apk",
+    "downloadSource": "POST https://m.mcloud.139.com/ycloud/ad/getAdvertInfo {\"adpostid\":2701} 的 result[0].adLink",
+    "published": "2026-12-10",
+    "sha256": "b0a5e894f565281ab92f203cd5a2a4be7d79173c28845921a01ab0ebf68b59d8",
+    "bytes": 329770661,
+    "unpacked": {
+      "aiHelper": "assets/ai-helper.zip → ai-helper/assets/indexed608ef9.js（3.5 MB，主包）",
+      "nativeDex": "classes.dex（294 MB，单 dex）"
+    }
+  },
+  "endpoints": [
+    {
+      "path": "/api/outer/assistant/chat/v2/add",
+      "method": "POST",
+      "base": "https://ai.yun.139.com（登录响应 routerMap.ai 优先）",
+      "source": "ai-helper/assets/indexed608ef9.js @3117148（拼接 AICHAT_URL=/api/outer）与 @2334885（FS 常量）",
+      "caller": "SSE 对话发送",
+      "feature": "灵犀对话；dialogueInput.command={command:\"002\"} 走文生图",
+      "verified": "实测 200，见 captures/chat-text.sse"
+    },
+    {
+      "path": "/api/adapter/assistant/agent/list",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1926363",
+      "caller": "agent/list",
+      "feature": "账号可用聊天模型白名单（13 个），带 maxInputLength / enableSetThinking / tokenRatio",
+      "verified": "实测 200"
+    },
+    {
+      "path": "/api/adapter/assistant/agent/config/get",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1926591",
+      "caller": "getChatConfig",
+      "feature": "模型白名单 + imageModelInfoList(2) + videoModelInfoList(3)",
+      "verified": "实测 200"
+    },
+    {
+      "path": "/api/adapter/assistant/agent/config/set",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1926828",
+      "caller": "setChatConfig",
+      "feature": "账号级切模型（agentModelCode）与思考/联网开关",
+      "verified": "实测 200，回答模型随之改变"
+    },
+    {
+      "path": "/api/adapter/assistant/agent/chat/v2/pollingUpdate",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1924351",
+      "caller": "pollingUpdateAdapter",
+      "feature": "AI PPT 轮询；本插件未使用",
+      "verified": "未实测"
+    },
+    {
+      "path": "/intelligent/search/function",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1922983",
+      "caller": "searchFunction",
+      "feature": "功能搜索卡片（outputCommand 021）的后端",
+      "verified": "未实测"
+    },
+    {
+      "path": "/intelligent/search/merge/image",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1921748",
+      "caller": "searchFunction 系列",
+      "feature": "图片搜索卡片",
+      "verified": "未实测"
+    },
+    {
+      "path": "/user/getUser",
+      "method": "POST",
+      "base": "https://user-njs.yun.139.com",
+      "source": "13.4.1 ai-helper 逆向（本版 bundle 未命中）；本插件按 x-yun-api-version v1/v2 两级尝试",
+      "caller": "fetchUserId",
+      "feature": "Basic 令牌换 userDomainId（userId）",
+      "verified": "实测 200，返回 data.userDomainId"
+    },
+    {
+      "path": "/isbo2/openApi/queryAvailableBenefitV2",
+      "method": "POST",
+      "base": "https://ypqy.mcloud.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @2003945",
+      "caller": "额度卡片",
+      "feature": "RHR135 权益：benefitValue / benefitUsed / reserve3「[50万 tokens/月]Token」",
+      "verified": "实测 200，见 captures/usage-benefit.json"
+    },
+    {
+      "path": "/hcy/file/create",
+      "method": "POST",
+      "base": "https://personal-kd-njs.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @183617（/file/create）",
+      "caller": "附件上传第一步",
+      "feature": "在 /AI空间/AI助手/对话文件 下申请 fileId / uploadUrl",
+      "verified": "实测 200"
+    },
+    {
+      "path": "/hcy/file/complete",
+      "method": "POST",
+      "base": "https://personal-kd-njs.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @183696（/file/complete）",
+      "caller": "附件上传第三步",
+      "feature": "确认分片上传",
+      "verified": "实测 200"
+    },
+    {
+      "path": "/api/videosec/videocreation/task/create",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "classes.dex 字符串扫描（videosec/videocreation/task/create）；网页端 bundle 只有 estimate/query/retry",
+      "caller": "App 原生视频创作",
+      "feature": "视频生成任务创建",
+      "contract": {
+        "request": "{userId, channelId, modelCode, generateMode, prompt, ratio, duration, quality}",
+        "response": "{taskId, estimatedTokens, userBalance, sufficient, promptCopy}",
+        "generateMode": { "1": "图生视频（缺图报「请提供图片素材再生成视频」）", "2": "文生视频", "3": "参数错误" }
+      },
+      "verified": "实测 200（generateMode 2 创建成功，sufficient:false，任务随后 10000007 失败）"
+    },
+    {
+      "path": "/api/videosec/videocreation/config/get",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "classes.dex 字符串扫描（videosec/videocreation/config/get）；网页端 bundle 未调用",
+      "caller": "App 原生视频创作",
+      "feature": "视频模型目录与单价",
+      "contract": {
+        "request": "{userId, channelId}",
+        "response": "{modelInfoList[{modelCode, generateModeList, promptLimit, imageLimit, ratioList, durationList, qualityList, tokenRatio, tokenUnitPriceList[{quality, token}]}], tokenCalculation, amountLimit, videoTokenCalculation, videoAmountLimit}"
+      },
+      "verified": "实测 200"
+    },
+    {
+      "path": "/api/videosec/videocreation/task/query",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @2028628",
+      "caller": "Iy（视频任务查询）",
+      "feature": "视频任务状态查询",
+      "contract": {
+        "request": "{userId, channelId, taskId}（缺 channelId 回「渠道id不能为空」）",
+        "response": "{taskId, taskStatus, progress, file, errorCode, errorMessage, consumedTotalTokens, lingXiErrorMessage}",
+        "observed": "taskStatus 3 + errorCode 10000007 = Token 不足；成功态与 file 结构未核实"
+      },
+      "verified": "实测 200（失败态）"
+    },
+    {
+      "path": "/api/videosec/videocreation/task/batchGet",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "classes.dex 字符串扫描",
+      "caller": "App 原生视频创作",
+      "feature": "批量查询任务卡片",
+      "contract": {
+        "request": "{userId, channelId, taskIdList}",
+        "response": "{videoCardList[{taskId, file, taskStatus, progress, errorCode, errorMessage, createTime, updateTime, consumedTotalTokens, lingXiErrorMessage}]}"
+      },
+      "verified": "实测 200（失败态）"
+    },
+    {
+      "path": "/api/videosec/videocreation/task/myWorks",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "classes.dex 字符串扫描",
+      "caller": "App 原生视频创作",
+      "feature": "我的作品列表",
+      "contract": {
+        "request": "{userId, channelId}（分页参数可省略）",
+        "response": "{nextPageCursor, totalCount, videoCardList[]}"
+      },
+      "verified": "实测 200"
+    },
+    {
+      "path": "/api/videosec/videocreation/task/estimate",
+      "method": "POST",
+      "base": "https://ai.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @2028309",
+      "caller": "hy",
+      "feature": "视频生成额度预估",
+      "contract": {
+        "request": "{userId, channelId, modelCode, generateMode, prompt, ratio, duration, quality}",
+        "response": "{estimatedTokens, promptCopy}"
+      },
+      "verified": "实测 200"
+    },
+    {
+      "path": "/hcy/file/search",
+      "method": "POST",
+      "base": "https://personal-kd-njs.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1956702 与 @1954994（searchFileSass 的 pageInfo/pageAfter）",
+      "caller": "文件选择器 / 测试清理",
+      "feature": "列出目录文件（分页用 pageInfo.pageCursor，响应 pageAfter）",
+      "contract": {
+        "request": "{categoryList, extensionList, sizeRange:{start,end}, parentFileId, recursive, pageInfo:{pageSize,pageCursor}, orderBy, orderDirection, isNeedSpecialDir}",
+        "response": "{rows[], pageAfter, totalCount}"
+      },
+      "verified": "实测 200：列出 /AI空间/AI助手/对话文件 下 21 个文件（parentFileId=FsKxBRxeN5X5kNtRXWLlDVKURr3RyDfN-）"
+    },
+    {
+      "path": "/hcy/file/batchDelete",
+      "method": "POST",
+      "base": "https://personal-kd-njs.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1917258",
+      "caller": "文件管理",
+      "feature": "批量删除（进回收站）",
+      "contract": { "request": "{fileIds:[...]}（字段名是 fileIds，不是 fileIdList）", "response": "{taskId}" },
+      "verified": "实测 200：删除 15 个测试文件，task 完成后复查目录只剩 6 个更早的文件"
+    },
+    {
+      "path": "/hcy/file/getDownloadUrl",
+      "method": "POST",
+      "base": "https://personal-kd-njs.yun.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @1916996",
+      "caller": "预览与下载",
+      "feature": "取文件下载 URL（15 分钟有效）",
+      "contract": { "request": "{fileId}", "response": "{fileId, url, expiration}" },
+      "verified": "实测 200（用于核对测试文件内容）"
+    },
+    {
+      "path": "/isbo2/openApi/queryUserBenefits",
+      "method": "POST",
+      "base": "https://ypqy.mcloud.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @2004039（requestMember）与网页端 app.bb3a2ae2.js @187400",
+      "caller": "会员中心 / 额度卡片",
+      "feature": "套餐等级：userSubMemberList[].memberLevel / memberLvName / chargingPolicyList[0].prodName",
+      "contract": { "request": "{account:{userDomainId}, isNeedBenefit:0}", "response": "{userSubMemberList[]}" },
+      "verified": "实测 200：本账号 userSubMemberList 为空（无付费会员）；之前「Basic 令牌调不动」的结论已推翻"
+    },
+    {
+      "path": "/isbo2/openApi/queryMonthlyTokenConsumption",
+      "method": "POST",
+      "base": "https://ypqy.mcloud.139.com",
+      "source": "ai-helper/assets/indexed608ef9.js @2004100",
+      "caller": "额度卡片交叉核对",
+      "feature": "本月 Token 用量",
+      "contract": { "request": "{account:{userDomainId}}", "response": "{month, totalTokens}" },
+      "verified": "实测 200：totalTokens 与 benefitUsed 同值（26760）"
+    }
+  ]
+}

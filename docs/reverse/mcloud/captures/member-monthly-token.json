@@ -1,0 +1,15 @@
+{
+  "endpoint": "https://ypqy.mcloud.139.com/isbo2/openApi/queryMonthlyTokenConsumption",
+  "request": { "account": { "userDomainId": "<userDomainId>" } },
+  "response": { "result": { "resultCode": "0", "resultDesc": "SUCCESS" }, "month": "2026-12", "totalTokens": 26760 },
+  "measurement": {
+    "before": { "benefitUsed": "26760", "totalTokens": 26760 },
+    "turns": [
+      { "model": "huoshan_deepseek_v4_1_flash", "outputChars": 999, "reasoningChars": 4803 },
+      { "model": "blian_qwen38_max", "outputChars": 1499, "reasoningChars": 18279 }
+    ],
+    "afterEachTurnAnd65s": { "benefitUsed": "26760", "totalTokens": 26760 },
+    "modelMetadata": { "paid": false, "tokenRatio": null }
+  },
+  "notes": ["两轮真实请求前后额度不变：聊天扣费为 0，模型不写 rate"]
+}

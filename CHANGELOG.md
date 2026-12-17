@@ -1,0 +1,163 @@
+# CHANGELOG
+
+## 0.1.25 — 2026-12-16 工具结果图片迁移测试与真实复测
+
+- 修复 `src/tools.mjs` 两处过短局部变量名（`id` → `expectedRequestId`），`node tools/check.mjs` 全部通过。
+- 测试：新增端到端「工具结果图片迁移」用例（`role:"tool"` 里的 `image_url` 移入后续 user 消息、保留工具结果文字并挂 attachment），工具调用 request_id/转义/历史回传覆盖保持；`node --test "tests/**/*.test.mjs"` 200 项通过。
+- 真实账号复测（mcloud / 178****4697）：`Seedream-5.0-flash-image` 经 `/v1/images/generations` 200，28.4s，`b64_json` 5,976,996 字节，响应 `model=Seedream-5.0-flash`；`huoshan_deepseek_v4_1_flash` 工具第 1 轮非流/流式 200 `finish_reason=tool_calls`（`get_weather` 参数 `{"city":"上海"}`），带 `role:"tool"` 第 2 轮 200 `finish_reason=stop` 返回「23°C」；额度窗口 26760/500000 Token。
+- 文档：`docs/reverse/mcloud/reconcile.md` 补 2026-12-16 真机记录；`docs/protocol.md` 保持原行数上限。
+
+## 0.1.24 — 2026-12-14
+
+对照云盘 Android 13.4.2 清掉上一轮未决项。证据在 `docs/protocol.md`、`docs/reverse/mcloud/`。
+
+- **卡片回答**：只有卡片没有正文时不再回 400，改为 200 文本 `【云盘卡片 021（功能搜索）】<上游文案>`，`finish_reason:"stop"`；没有文案时写「需要在中国移动云盘 App 里操作」。实测「把 D:\照片\a.jpg 传到网盘根目录」返回 200 与卡片原文。
+- **图片持久化**：`/v1/images/generations` 生成后立即下载并返回 `b64_json`（实测 6,251,411 字节 PNG），下载失败才回退 `url`。宿主不再依赖 24 小时签名链接。
+- **PNG**：上一轮「1 bit PNG 被拒」是误判。矩阵实测 RGB 8 bit（32/64/256）、RGBA、调色板 1/8 bit、灰度 1/8 bit 全部通过；失败文件是 IHDR/IDAT CRC 坏、块边界断裂。上传前校验块结构与 CRC，坏 CRC 无损重算（实测修复后回答「红色」），截断文件返回 400「图片不是完整的 PNG：<原因>」。
+- **倍率**：删除全部静态 `rate` 表。实测两轮（999+4803 字、1499+18279 字）前后 `benefitUsed` 与 `totalTokens` 都是 26760（含 65 秒等待），`tokenRatio` 全为 null、`paid:false`：扣费为 0，不写倍率、不标免费。
+- **套餐**：`queryUserBenefits {account, isNeedBenefit:0}` 用 Basic 令牌实测 200，推翻「调不动」结论；有 `memberLvName` 时写 `plan`，本账号 `userSubMemberList` 为空，卡片不写。
+- **视频**：从 Dex 与 bundle 定位 config/get、estimate、create、query、batchGet、myWorks、retry、delete、transferFile。实测 create（generateMode 2 文生视频）返回 `{taskId, estimatedTokens, userBalance, sufficient:false}`，query 返回 `taskStatus:3` + `10000007`。成功态 `file`、状态 0/1/2、下载字段未核实；最便宜任务 2,106,500 tokens 高于余额 473,240，无模型实测成功，所以模型不列、`/v1/videos` 不实现。契约与缺口表见 `docs/protocol.md` 八。
+- **测试**：新增 `tests/png.test.mjs`（6 项）与卡片、b64、plan 用例；`node --test` 187 项全绿，`node tools/check.mjs` 全过。
+- **清理**：删除云盘 `AI空间/AI助手/对话文件` 下本轮测试生成的 15 个 `ai_*` 文件（8 个 PNG 格式矩阵、红/蓝 256 PNG、坏 CRC PNG、PDF/DOCX、Python logo、1 个 64×64 PNG）；删后复查目录只剩 6 个 2026-11-29 至 12-06 的旧上传，不属于本轮，未删除。目录列举与删除接口实测：`/hcy/file/search`（`pageInfo.pageCursor`）与 `/hcy/file/batchDelete`（`fileIds`），记入 `endpoints.json`。
+
+## 0.1.23 — 2026-12-13
+
+- 工具解析支持未闭合 `<tool_call>`：qwen3.8-flash 实测只输出开标签和 JSON，旧解析当正文；现在解析成 `tool_calls`，残留 `</arg_value>`/`<parameter>` 标签清掉。
+- 附件 URL 安全：拒绝本机/内网（10/172.16-31/192.168/169.254 等），单文件 32 MiB 上限，最多 3 次重定向，30 秒超时。
+- 工具调用按模型实测收口：11 个聊天模型返回 `tool_calls`；`huoshan_glm_5_3` 只回文字、`jiutian` 带工具提示返回空正文，两个模型 `toolcall` 改为 false。
+对照云盘 Android 13.4.2（APK `mCloud_13.4.2_30134229_000.apk`，SHA256 `b0a5e894…8b59d8`）重做逆向并修复。
+
+- **视觉**：公网 `image_url` 之前被丢弃（只留 `[图片]` 文本）。现在先下载（带浏览器 UA）再走三步上传，挂 `attachmentTypeList:[3]`。实测 Python 官方 logo 回答「Python」，256×256 纯红 PNG 回答「红色」（`docs/protocol.md` 五）。
+- **文生图两段式**：上游对「画一张…」先回 `outputCommand.command:"002"` 与润色提示词，旧版把润色文案当正文。现在扣住正文，自动再发 `dialogueInput.command:{command:"002"}`，返回 `![图片](url)`。流式与非流式都实测通过。
+- **正文归因**：卡片不再固定报「没有回答正文」。按 `INTENTION_COMMANDS`/`SUB_INTENTION_COMMANDS` 译出指令名并带 `leadCopy.promptCopy`，返回 400 `upstream_intention`。`tool_choice=none` 抹掉标记后单独归因。
+- **工具调用**：新增 `tool_choice` 的 `required` 与指定函数（只发该函数清单 + 必调提示）；非法 JSON 拒绝原因补期望形状与 160 字片段。上游 13.4.2 无原生工具协议（全量 bundle 0 命中），仍是提示词模拟。
+- **登录**：无浏览器或 `MCLOUD_DISABLE_CDP=1` 时不再直接失败，返回 `method:"code"` + 登录地址 + 粘贴步骤；新增「粘贴令牌」方法。登录成功立即 `client.auth.set` 并先校验。
+- **模型**：删除发明的 `happyhorse-1.1-r2v`、白名单外的 Kimi 与 3 个视频模型，目录 15 个（13 聊天 + 2 图片）；`limit.output` 由 0 改为 32768（实测下界：单轮 133346 字符、`stop`）；删除假的 `variants` 档位。
+- **额度**：`used > 0` 输出 `marker`；删除把 provider 名当 `plan`、把令牌有效期当 `until`、写死 `renew:"off"` 的三个字段。
+- **错误映射**：`01000001` 只有文案点名模型才 404，否则 400 原样返回（1 bit PNG 的「参数错误」不再被误标成模型不存在）。
+- **性能**：历史切分去掉每轮 sort（1000 条 1.60→0.78 ms）；附件只算一次 sha256；4MB 图片重复轮 0 次上传请求（p50 18.1 ms）。基线见 `docs/protocol.md` 十。
+- **文档**：新增 `docs/parity.md`、`docs/reverse/mcloud/{endpoints.json,reconcile.md,captures/}`。
+- 验证：`node --test` 173 项全绿（新增 19 项，含 5 条 400–600 例随机不变量）；`node tools/check.mjs` 全部通过；真实账号经 `auth.loader` 复测文本、流式、非流式、工具三态、视觉两态、PDF/DOCX、图片生成、对话画图、卡片归因、额度、15 个模型。
+- 未复核：倍率（旧表）、套餐等级（网页会员接口调不动）、视频创建字段（只在 Dex 里）。
+
+## 0.1.22 — 2026-12-12
+
+额度判定补上「已用尽 / 无可用额度」两态（`src/usage.mjs` 的 `tokenWindowFromBenefit`）。
+
+- 授予为 0、有已用 → 文字窗口「已用尽」；授予为 0、无已用 → 「无可用额度」。原实现先走余额分支，`granted === 0` 时输出 `balance: 0`，这两行永远不可达。
+- 余额窗口只在没有总量、给了余额时出现；授予为 0 不再进余额分支。
+- `tools/gen-package.mjs` 改为只重写 `package.json` 的 `magpie.icon`，版本号与 `magpie.providers` 等字段取现有清单（原脚本内嵌 0.1.19 的旧清单，跑一次会抹掉 providers 与版本）。
+- 验证：`node --test` 154 项全绿（`tests/usage.test.mjs` 覆盖授予为 0 的两态与 500 组随机不变量）；`node tools/check.mjs` 全部通过。
+
+## 0.1.21 — 2026-12-12
+
+额度卡片按宿主窗口契约重写（`src/usage.mjs` 与 `index.mjs` 的 `usage` 钩子）。
+
+- Token 画条窗口不再给 `display`（宿主不读画条窗口的 `display`），删除 `formatTokens` 文案函数。
+- `readTokenBenefit` 保留缺失字段为 `null`，不再把缺失的 `benefitValue` / `benefitUsed` 写成 0。
+- `used` 只 clamp 下限；超支时百分比可大于 100，不再截断。
+- 有总量时一律画条，`amount` 缺失由 `granted - balance` 反推；总量与已用都缺时给文字窗口「未提供额度数据」。
+- 没有总量、只有剩余时给余额窗口 `{ name, unit, balance, balanceText }`；授予为负给「未设上限」。
+- 新增 `tests/usage.test.mjs`（8 项）。
+
+## 0.1.20 — 2026-12-06
+
+- 修复登录窗口误报「登录窗口没起来：浏览器进程已退出」：Chrome 启动器进程在 3–5 秒后退出不再判定为失败，以调试端口 `DevToolsActivePort` 可用为准。
+- 登录窗关闭判定改为探测调试端口，连续两次不可用才返回「登录窗口被关闭了」。
+- 已实测：Chrome 158 启动 348 ms 后调试端口就绪，启动器 4.6 秒后退出；修复后能正常启动并连上 CDP。
+
+## 0.1.19 — 2026-12-05
+
+- **历史从 `dialogue` 挪到 `prompt`**：`dialogue` 的字符上限按模型校验，数值等于该模型的 `maxInputLength`（DeepSeek-V4.1-Flash 39500 通过、40000 返回 `10030301`；九天大模型 8555 通过、12034 返回 `10030301`；Qwen3.8-Max 45000 通过）。`prompt` 不参与这个校验：13 个模型在 `prompt` 放 45000 字符时全部正常回答，包括只声明 9000 的九天大模型。`prompt` 也更快：同样 16000 字符，放 `dialogue` 要 13.6 秒，放 `prompt` 要 4.2 秒。
+  - 300 轮历史（21463 字）：改动前 15.8 秒、关键事实丢失；改动后 4.1 秒、工具调用带走关键事实。
+  - 11000 轮历史（814406 字 prompt）：11.0 秒、工具调用参数正确。
+  - 20 轮以内耗时差别在 1 秒内。两边都是 2 到 3 秒。
+- 新增 `buildTurnPayload()`、`buildHistoryText()`、`buildCurrentTurnText()`、`buildPromptText()`。
+- 新增 `historyBudget` 参数，默认 840000。超出预算时保留最近的尾部、丢弃头部，所以最早的对话会丢（13000 轮时第 3 轮的事实被丢弃）。超长重试时一并减半：实测预算 50000 的单轮第一次被拒，减半到 25000 后成功，两轮共 5.7 秒。
+- 当前轮的工具链路仍留在 `dialogue`。最后一条用户消息及其后的工具调用与工具结果不拆开。
+- 服务端意图路由仍读 `dialogue`。当前轮仍在 `dialogue`，所以当前轮的功能推荐卡片照旧触发；历史不再参与路由判断。
+- `prompt` 的顺序固定为：system 文本、历史、提醒文本。
+- 测试 137 项。
+
+## 0.1.18 — 2026-12-03
+
+- **撤销插件层的工具参数 schema 校验**：只要求参数是 JSON 对象；必填、类型、嵌套条件全部交给工具属主（客户端）校验。修复 `memory` 这类「传 `entries` 时忽略顶层 `target`」的批量写法被插件误判为缺少必填参数、整轮失败的问题。
+- 非法 JSON 的拒绝原因改为「工具名：工具调用内容不是合法 JSON：片段」，不再只有正文前 120 字符。
+- 未知工具与非法 JSON 仍回灌一次；最终失败返回明确错误。
+- 测试 130 项。
+
+## 0.1.17 — 2026-12-03
+
+- **未知模型返回 404**：`gpt-not-exist` 这类不在账号目录里的模型不再回落到默认模型；模型目录读取失败返回 502，不再静默换模型。
+- **空 messages 返回 400**：不再发上游请求。
+- **tool_choice=none**：模型仍输出工具标记时，从流式正文和最终正文里删除，不再流出 68 字符标记。
+- **属性式 tool_call**：`<tool_call name="bash">` 不再把标签当正文流给客户端。
+- **多调用部分非法**：一个合法调用加一个被拒调用时，回灌一次拒绝原因；仍失败就报错，不返回部分 `tool_calls`。
+- **只有思考没有正文**：直接报错，不再触发空流重试。
+- **卡片/非回答指令**：不进入空流重试，一次请求就返回明确错误。
+- **围栏工具调用**：解析后不残留空围栏或开围栏。
+
+## 0.1.16 — 2026-12-03
+
+- **撤销模型切换校验**：用户选择的模型与上游实际 `flowResult.modelType` 不一致时，不再返回 502，继续返回上游回答；响应 `model` 用上游实际模型。
+- 0.1.15 的其余修复保留：卡片/非回答指令报错、上下文预算、工具拒绝回灌、重试上限、兼容性处理。
+
+## 0.1.15 — 2026-12-03
+
+- **模型切换校验**：对话返回的 `flowResult.modelType` 与请求模型不一致时返回 502「模型切换未生效」，不再用请求 id 掩盖实际模型。
+- **卡片/非回答指令**：流式与非流式都不再返回空正文 + `stop`；卡片或 `outputCommand !== "000"` 且无正文时返回明确错误。
+- **上下文预算**：按账号 `maxInputLength` 的 70% 计算预算（40000 → 28000，800000 → 56000，9000 → 6300），保留首条任务、最后一条用户消息与最新工具结果；超长内容按消息中间截断并加标记。
+- **工具调用失败**：参数被拒时把原因回灌一次；最终仍失败返回错误，不再空 `stop`。空流只重试一次。
+- **兼容性**：读取 `tool_choice:"none"`；校验嵌套对象/数组的必填与类型；解析 `<invoke>` / `<parameter>` 与带 `name` 属性的 `<tool_call>`；`usage.prompt_tokens` 计入对话正文；`images/generations` 遵循 `n`。
+- 测试增至 120 个，全部通过。
+
+## 0.1.14 — 2026-12-02
+
+- **模型目录改读 `agent/list`**：登录后从 `/api/adapter/assistant/agent/list` 取本号模型清单，`config/get` 补充图片/视频模型；不再只依赖 `config/get`。
+- **倍率自动发现**：`agent/list` 的 `tokenRatio` 映射到 magpie `rate`，优先于静态值。当前个人账号所有模型 `tokenRatio` 都是 `null`，因此使用旧逆向表里的静态倍率；有值时自动覆盖。
+- **静态倍率**：补回旧逆向数据 `_research/A-upstream.md` 与 `_tmp/mcloud-ai-proxy` 的 `ratio`：Qwen3.8-Max 1.5、Qwen3.8-Flash 0.18、Qwen3.7-Plus 1.5、Qwen3.6-Plus 1、Qwen3.5-Plus 0.6、DeepSeek-V4.1-Flash 1、DeepSeek-V4-Pro 2.5、DeepSeek-V4-Flash 1、GLM-5.3 3.5、GLM-5.2 1、豆包 1、九天 1。
+- **上下文自动发现**：`maxInputLength` 映射到 `limit.context`。实测 Qwen3.8 系列 800000，DeepSeek/GLM/Kimi/豆包 40000，九天 9000。
+
+## 0.1.13 — 2026-12-01
+
+- **去掉旧接口兜底**：模型列表与切换只走新版 `/api/adapter/assistant/agent/*`，不再回退 `/api/outer/assistant/chat/config*`。
+- **默认并发改为 20**：实测 20 并发全部 200，`maxConcurrency` 默认与上限都改为 20。
+- **图片/视频模型可见**：模型列表加入 2 个图片模型与 4 个视频模型（含旧配置才有的 `happyhorse-1.1-r2v`）；图片模型输出 `image`，视频模型输出 `video`。
+- **新增 `/v1/images/generations`**：用 command `002` 生成图片并返回图片 URL；聊天接口收到图片/视频模型时明确提示不要走 `/chat/completions`。
+
+## 0.1.12 — 2026-12-01
+
+- **改用新版 Agent 配置接口**：模型列表从旧接口的 13 个增加到 14 个，补上 `moma_kimi_k3_1_pro`（Kimi-K3.1-Pro）；模型切换改走 `/api/adapter/assistant/agent/config/set`，Kimi 实测可对话。
+- **识别视频/图片模型**：新版配置同时返回 3 个视频模型（HappyHorse1.1、Seedance2.0、wan3.0-video）与 2 个图片模型（Seedream-5.0-flash、Wan2.7-Image）。它们不在聊天模型列表中，插件不把视频/图片模型当聊天模型暴露。
+
+## 0.1.11 — 2026-12-01
+
+- **错误原样透传**：去掉 401、超长、404、图片、429 等兜底文案里的原因推测和建议；上游有 `message` 就原样保留，缺 `message` 只写 `上游返回 <status>`。
+- **无权限码映射**：上游 `200 + success:false + 05050006` 映射为 `403 permission_denied`，保留原话「暂无权限！」。
+- **不再丢弃上游错误文本**：`errorMessage` 只忽略明确表示成功的值，`quota exceeded`、`forbidden` 等不再被过滤。
+- **流式错误保留状态**：`turnErrorResponse` 不再固定 502；上游有 `status` 时按原状态映射。
+- **工具结果后自动继续**：最后一条是 `tool`/`function` 时补一句「请根据上面的工具结果回答我」，模型不再返回空正文。
+
+## 0.1.10 — 2026-12-01
+
+- **浏览器目录扩到常见 Chromium 内核**：Windows 先查注册表 `App Paths`，再查 Chrome、Chrome Canary、Chromium、Edge、Brave、Vivaldi、Opera、360、QQ、搜狗、2345、猎豹、Maxthon、UC、夸克、Yandex、Whale、Arc；macOS 增加 Brave、Vivaldi、Opera、Yandex、Whale、Arc；Linux 增加 Brave、Vivaldi、Opera、Yandex 的系统路径与 Flatpak。
+
+## 0.1.9 — 2026-12-01
+
+- **补齐跨平台浏览器查找**：macOS 增加 Chrome、Chrome Canary、Edge、Chromium 的 `/Applications` 与 `~/Applications` 路径；Linux 增加 Flatpak 的系统与用户路径；macOS/Linux 的 `PATH` 查找增加 `google-chrome-stable`、`microsoft-edge-stable`、`chrome`、`msedge`。Windows、macOS、Linux 均可用 `MCLOUD_BROWSER_EXE` 覆盖。
+
+## 0.1.8 — 2026-12-01
+
+- **登录态改为从所有页面读取**：不再固定第一个 139 页面。每次轮询扫描全部 page target，并读取 `localStorage`、`sessionStorage`、Vuex auth 与浏览器 cookie。任意登录方式只要成功，就能取到状态。
+
+## 0.1.7 — 2026-12-01
+
+- **修复浏览器登录没有「继续」按钮**：`authorize` 返回的 `url` 从空串改为云盘登录页。宿主在拿到非空 `url` 时才渲染继续按钮；窗口仍由插件自己打开，不会重复弹浏览器。
+
+## 0.1.6 — 2026-12-01
+
+- **清理重复与死代码**：`AI_BASE` 只保留 `src/api.mjs` 一处，`models.mjs` 与 `index.mjs` 都从那里导入；删掉 `auth.options` 空数组与只能由测试调用的 `resetAccountCaches`、`clearUploadCache` 导出，以及 `UPSTREAM`、`THINK_VARIANTS`、`NO_VARIANTS`、`leadCopyText` 的多余导出。行为不变。
+
+## 0.1.5 — 2026-12-01
+
+- **额度窗口按百分比上报**：`used` 改为 0-100 的百分比；绝对已用量放在 `amount`，并补上 `unit: "Token"`。此前 `used` 直接给绝对 token 数，进度条会画错。

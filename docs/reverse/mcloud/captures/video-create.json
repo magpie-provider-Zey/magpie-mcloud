@@ -1,0 +1,29 @@
+{
+  "endpoint": "/api/videosec/videocreation/task/create",
+  "request": {
+    "userId": "<userDomainId>",
+    "channelId": "101",
+    "modelCode": "wan3.0-video",
+    "generateMode": 2,
+    "prompt": "一只橘猫在雪地里走过，写实摄影",
+    "ratio": "16:9",
+    "duration": 5,
+    "quality": "720P"
+  },
+  "response": {
+    "success": true,
+    "code": "0000",
+    "data": {
+      "taskId": "1321067782028359821",
+      "estimatedTokens": 2106500,
+      "userBalance": 473240,
+      "sufficient": false,
+      "promptCopy": "正在为您用 wan3.0-video 生成视频，视频清晰度 720P，时长 5s，视频比例 16:9，预估消耗 tokens 210.7万，当前视频生成活动火爆，请耐心等待。"
+    }
+  },
+  "notes": [
+    "generateMode 1 缺图片素材时返回：请提供图片素材再生成视频",
+    "generateMode 3 返回 01000001 参数错误",
+    "estimate: {userId, channelId, modelCode, generateMode, prompt, ratio, duration, quality} -> {estimatedTokens, promptCopy}"
+  ]
+}

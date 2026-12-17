@@ -1,0 +1,48 @@
+{
+  "request": { "userId": "<userDomainId>", "channelId": "101" },
+  "response": {
+    "success": true,
+    "code": "0000",
+    "data": {
+      "modelInfoList": [
+        {
+          "modelCode": "wan3.0-video",
+          "modelName": "wan3.0-video",
+          "generateModeList": [1, 2, 3],
+          "promptLimit": 2500,
+          "imageLimit": 10,
+          "ratioList": ["16:9", "4:3", "1:1", "3:4", "9:16"],
+          "durationList": [5, 10, 15],
+          "qualityList": ["720P", "1080P"],
+          "tokenRatio": "1",
+          "tokenUnitPriceList": [
+            { "quality": "720P", "token": "421300" },
+            { "quality": "1080P", "token": "842700" }
+          ]
+        },
+        {
+          "modelCode": "happyhorse-1.1",
+          "generateModeList": [1, 2],
+          "tokenUnitPriceList": [
+            { "quality": "720P", "token": "505600" },
+            { "quality": "1080P", "token": "674200" }
+          ]
+        },
+        {
+          "modelCode": "Seedance-2.0",
+          "generateModeList": [1, 2, 3],
+          "qualityList": ["720P", "1080P", "4K"],
+          "tokenUnitPriceList": [
+            { "quality": "720P", "token": "1404500" },
+            { "quality": "1080P", "token": "3511200" },
+            { "quality": "4K", "token": "7022500" }
+          ]
+        }
+      ],
+      "tokenCalculation": "outputVideoDuration * tokenPerSecond * tokenRatio",
+      "amountLimit": { "min": "2106500", "max": "105337500" },
+      "videoTokenCalculation": "(inputVideoDuration + outputVideoDuration) * tokenPerSecond * tokenRatio",
+      "videoAmountLimit": { "min": "2106500", "max": "105337500" }
+    }
+  }
+}
