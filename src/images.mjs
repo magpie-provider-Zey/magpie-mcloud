@@ -1,8 +1,8 @@
 import {
   AI_BASE,
-  DEFAULT_FIRST_PACKET_TIMEOUT_MS,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   UpstreamError,
+  configuredFirstPacketTimeoutMs,
+  configuredStreamIdleTimeoutMs,
   fetchWithTimeout,
   h5Version,
   localIso,
@@ -48,9 +48,9 @@ export async function generateImages({
   sessionId,
   fetchImpl = fetch,
   signal,
-  timeoutMs = DEFAULT_FIRST_PACKET_TIMEOUT_MS,
-  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-  firstPacketTimeoutMs = DEFAULT_FIRST_PACKET_TIMEOUT_MS,
+  timeoutMs = configuredFirstPacketTimeoutMs(),
+  idleTimeoutMs = configuredStreamIdleTimeoutMs(),
+  firstPacketTimeoutMs = configuredFirstPacketTimeoutMs(),
 } = {}) {
   const requestBody = imageRequestBody({ userId, prompt, sessionId })
   const upstreamResponse = await fetchWithTimeout({

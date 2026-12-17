@@ -37,7 +37,7 @@
 
 请求体没有模型字段。模型是账号级状态，改模型调 `POST /api/adapter/assistant/agent/config/set {agentModelCode}`。
 
-OpenAI 兼容参数 `max_tokens`、`temperature`、`top_p`、`stop`、`response_format` 均被忽略；聊天与图片生成按上游默认行为执行。
+OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`top_p`、`stop` 上游没有对应字段：插件先校验类型与范围（非法值 400），合法值仍忽略，并在响应头 `x-magpie-ignored-params` 列出；`response_format` 只接受默认文本，`json_object`/`json_schema` 明确返回 400。图片 `/v1/images/generations` 的 `response_format` 支持 `b64_json`（默认，立即下载）与 `url`（不下载，直接返回上游签名地址），其余值 400。聊天与图片生成按上游默认行为执行。
 
 ### 长度与耗时
 
@@ -234,6 +234,9 @@ OpenAI 兼容参数 `max_tokens`、`temperature`、`top_p`、`stop`、`response_
 | `MCLOUD_H5_VERSION` | `3.5.2` | `versionInfo.h5Version` |
 | `MCLOUD_BROWSER_EXE` | 空 | 指定浏览器可执行文件 |
 | `MCLOUD_DISABLE_CDP` | 空 | `1` 时不启动登录窗口，改走粘贴令牌 |
+| `MCLOUD_FIRST_PACKET_TIMEOUT_MS` / `MCLOUD_STREAM_IDLE_TIMEOUT_MS` | 60000 / 120000 | 首包与流空闲超时（毫秒） |
+| `MCLOUD_MAX_COOLDOWN_MS` / `MCLOUD_REQUEST_INTERVAL_MS` / `MCLOUD_REQUEST_JITTER_PCT` | 1800000 / 0 / 20 | 冷却上限、账号级最小请求间隔（0=关）与抖动百分比（重复命中冷却按 2 倍递增） |
+| `MCLOUD_EXPORT_CREDENTIALS` | 空 | `1` 时「导出账号」显式写完整凭据；默认只写脱敏元数据 |
 
 ## 十二、能力边界与未决
 

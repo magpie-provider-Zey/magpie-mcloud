@@ -78,6 +78,7 @@ function isCredentialFailure(error) {
 }
 
 function runSharedFlight(cacheKey, flightKind, startTask, signal) {
+  if (signal?.aborted) return Promise.reject(signal.reason || new DOMException("The operation was aborted", "AbortError"))
   const flightKey = `${flightKind}:${cacheKey}`
   let flight = inflightFlights.get(flightKey)
   if (!flight) {

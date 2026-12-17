@@ -12,7 +12,7 @@
 | thinking | `enableModelThinking` 布尔，`reasoningContent` 增量 | 按 `enableSetThinking` 固定开；JSON 与 SSE 同时写 `reasoning_content` 与 `reasoning` | 无档位（上游确实没有） | 已对齐 |
 | 模型目录 | 13 聊天 + 2 图片；视频模型另有 3 个 | 15 个；哈希键缓存 + single-flight + last-good（TTL 过期上游失败回旧目录并标 `stale`）；视频不列（契约不完整 + 账号额度不足）；不写 `rate`（扣费实测为 0） | 视频缺口 | 未对齐 |
 | 额度 | `RHR135` 的 `benefitValue`/`benefitUsed`，单位 Token，按月；会员等级来自 `queryUserBenefits` | 同一接口，画条 + `marker`；`plan` 取 `memberLvName`（本账号为空） | 无 | 已对齐 |
-| 错误与重试 | 200 + 业务码；空流重试 | 401 带 `X-Magpie-Sign-In: expired`；403 三分类（`risk_control`/`content_filtered`/`permission_denied`）+ 中文提示；429 透传 `Retry-After` 并记账号冷却；SSE 首包/空闲超时、stop/[DONE] 停读；空流重试 1 次；错误脱敏 | 无 | 已对齐 |
+| 错误与重试 | 200 + 业务码；空流重试 | 401 带 `X-Magpie-Sign-In: expired`；403 三分类（`risk_control`/`content_filtered`/`permission_denied`）+ 中文提示；429 透传 `Retry-After` 并记账号冷却（重复命中递增）；非法参数 400、忽略参数写 `x-magpie-ignored-params`、`response_format` json 明确 400；SSE 首包/空闲超时、stop/[DONE] 停读；空流重试 1 次；错误脱敏 | 无 | 已对齐 |
 | 会话管理 | 新建、改名、删除、置顶 | 宿主负责 | 无 | 不适用 |
 | 未用到的网关方法 | PPT 轮询、知识库、搜索卡片、视频任务 | 不调用，只记录在 `endpoints.json` | 无 | 不适用 |
 

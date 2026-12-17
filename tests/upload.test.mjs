@@ -348,3 +348,83 @@ test("附件超过上限被拒绝", async () => {
   const fetchImpl = async () => new Response("x", { headers: { "content-length": String(33 * 1024 * 1024) } })
   await assert.rejects(() => readAttachmentSource("https://example.com/a.png", { fetchImpl }), /上限/)
 })
+
+test("上传边界：空内容直接报错，不发请求", async () => {
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    return new Response("{}", { status: 200 })
+  }
+  await assert.rejects(
+    () => uploadToCloud({ authorization: "Basic upload-empty-content", buffer: Buffer.alloc(0), fetchImpl }),
+    /空的/,
+  )
+  assert.equal(calls, 0)
+})
+
+test("上传边界：create 既非秒传也没给 uploadUrl → 明确报错", async () => {
+  const fetchImpl = async () =>
+    new Response(JSON.stringify({ success: true, data: { fileId: "f-no-url" } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  await assert.rejects(
+    () => uploadToCloud({ authorization: "Basic upload-no-url", buffer: Buffer.from("no-url-content"), fetchImpl }),
+    /没给 uploadUrl/,
+  )
+})
+
+test("上传边界：PUT 成功但始终没有 fileId → 明确报错，不写缓存", async () => {
+  let callCount = 0
+  const fetchImpl = async (requestUrl, init) => {
+    callCount += 1
+    if (String(requestUrl).includes("/hcy/file/create")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { uploadId: "up-missing-file", partInfos: [{ partNumber: 1, uploadUrl: "https://upload.example.test/missing-file" }] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    if (init?.method === "PUT") return new Response("ok", { status: 200 })
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  await assert.rejects(
+    () => uploadToCloud({ authorization: "Basic upload-no-fileid", buffer: Buffer.from("missing-file-id-content"), fetchImpl }),
+    /没给 fileId/,
+  )
+  assert.equal(callCount, 2)
+})
+
+test("上传边界：PUT 失败文案带状态码并脱敏，不写成功缓存", async () => {
+  const uploadBuffer = Buffer.from("put-failure-content")
+  let callCount = 0
+  const fetchImpl = async (requestUrl, init) => {
+    callCount += 1
+    if (String(requestUrl).includes("/hcy/file/create")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: { fileId: "f-put-fail", uploadId: "up-put-fail", partInfos: [{ partNumber: 1, uploadUrl: "https://upload.example.test/put-fail" }] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    if (init?.method === "PUT") {
+      return new Response("upload denied Basic YWJjZGVmZ2hpamtsbW5vcA== for 13800138000", { status: 500 })
+    }
+    throw new Error(`意外请求：${requestUrl}`)
+  }
+  await assert.rejects(
+    () => uploadToCloud({ authorization: "Basic upload-put-fail", buffer: uploadBuffer, fetchImpl }),
+    (putFailure) => {
+      assert.match(putFailure.message, /文件内容上传失败：HTTP 500/)
+      assert.ok(!putFailure.message.includes("YWJjZGVmZ2hpamtsbW5vcA=="), "PUT 失败文案不能带出令牌")
+      assert.ok(!putFailure.message.includes("13800138000"), "PUT 失败文案不能带出完整手机号")
+      assert.match(putFailure.message, /\[REDACTED\]/)
+      return true
+    },
+  )
+  assert.equal(callCount, 2)
+})

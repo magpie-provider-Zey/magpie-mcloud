@@ -13,7 +13,14 @@ import { generateImages } from "./src/images.mjs"
 import { accountLabel, isExpired, maskPhone, normalizeCredential } from "./src/credential.mjs"
 import { CODES, errorResponse, jsonError, notImplemented, signInRequired } from "./src/errors.mjs"
 import { ICON } from "./src/icon.mjs"
-import { EXPORT_ACTION_ID, exportAccountsMessage, withExportAction } from "./src/export-accounts.mjs"
+import {
+  EXPORT_ACTION_ID,
+  exportAccountsMessage,
+  resolveIncludeCredentials,
+  withExportAction,
+} from "./src/export-accounts.mjs"
+import { waitForAccountRequestSlot } from "./src/pacing.mjs"
+import { validateChatParameters, validateImageParameters } from "./src/params.mjs"
 import { IMAGE_COMMAND } from "./src/protocol.mjs"
 import {
   PROVIDER,
@@ -455,6 +462,12 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
               }
               const prompt = String(imageBody.prompt || "").trim()
               if (!prompt) return jsonError(400, "images/generations 需要非空的 prompt", CODES.invalidRequest)
+              const imageParameters = validateImageParameters(imageBody)
+              if (!imageParameters.ok) return jsonError(400, imageParameters.message, CODES.invalidRequest)
+              const imageIgnoredParams = imageParameters.ignoredParams
+              const imageIgnoredHeaders = imageIgnoredParams.length
+                ? { "x-magpie-ignored-params": imageIgnoredParams.join(",") }
+                : {}
               const blockedByCooldown = cooldownBlockedResponse(credential.authorization)
               if (blockedByCooldown) return blockedByCooldown
               const requestedImageCount = Math.max(1, Math.min(4, Number(imageBody.n) || 1))
@@ -486,6 +499,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
               }
               try {
                 const userId = await ensureUserId({ authorization: credential.authorization })
+                await waitForAccountRequestSlot(credential.authorization, { signal: init?.signal })
                 const generated = await generateImages({
                   authorization: credential.authorization,
                   userId,
@@ -495,6 +509,10 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                 })
                 const imageData = []
                 for (const imageItem of generated.data.slice(0, requestedImageCount)) {
+                  if (imageParameters.responseFormat === "url") {
+                    imageData.push({ url: imageItem.url, revised_prompt: prompt })
+                    continue
+                  }
                   let b64Json = ""
                   try {
                     const downloaded = await readAttachmentSource(imageItem.url, { signal: init?.signal })
@@ -506,11 +524,14 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                       : { url: imageItem.url, revised_prompt: prompt },
                   )
                 }
-                return Response.json({
-                  created: generated.created,
-                  ...(generated.model ? { model: generated.model } : {}),
-                  data: imageData,
-                })
+                return Response.json(
+                  {
+                    created: generated.created,
+                    ...(generated.model ? { model: generated.model } : {}),
+                    data: imageData,
+                  },
+                  { headers: imageIgnoredHeaders },
+                )
               } catch (errorObject) {
                 return errorResponse(errorObject, { authorization: credential.authorization })
               }
@@ -536,6 +557,12 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
             if (!Array.isArray(parsedBody.messages) || parsedBody.messages.length === 0) {
               return jsonError(400, "messages 不能为空", CODES.invalidRequest)
             }
+            const parameterCheck = validateChatParameters(parsedBody)
+            if (!parameterCheck.ok) return jsonError(400, parameterCheck.message, CODES.invalidRequest)
+            const ignoredChatParams = parameterCheck.ignoredParams
+            const ignoredChatHeaders = ignoredChatParams.length
+              ? { "x-magpie-ignored-params": ignoredChatParams.join(",") }
+              : {}
             const { tools, required: toolsRequired } = selectToolsForChoice(parsedBody.tools, parsedBody.tool_choice)
             const blockedByCooldown = cooldownBlockedResponse(credential.authorization)
             if (blockedByCooldown) return blockedByCooldown
@@ -609,6 +636,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                 modelType: resolvedModelType,
                 signal: abortController.signal,
               })
+              await waitForAccountRequestSlot(credential.authorization, { signal: abortController.signal })
               return runTurn({
                 authorization: credential.authorization,
                 userId,
@@ -651,6 +679,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   )
                 }
                 try {
+                  await waitForAccountRequestSlot(credential.authorization, { signal: abortController.signal })
                   const generated = await generateImages({
                     authorization: credential.authorization,
                     userId,
@@ -660,6 +689,9 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   })
                   imageList = generated.data
                 } catch (errorObject) {
+                  if (errorObject?.name === "AbortError") {
+                    return errorResponse(errorObject, { authorization: credential.authorization })
+                  }
                   return jsonError(
                     502,
                     `图片生成失败：${String(errorObject?.message || errorObject)}；上游给出的提示词：${imagePrompt.slice(0, 300)}`,
@@ -678,40 +710,43 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                 const imageAnswer = await imagesForTurn(turnResult)
                 if (imageAnswer instanceof Response) return imageAnswer
                 const answerText = imageAnswer ? imageAnswer.content : turnResult.text
-                return Response.json({
-                  id: `chatcmpl-${crypto.randomUUID()}`,
-                  object: "chat.completion",
-                  created: Math.floor(Date.now() / 1000),
-                  model: echoedModelOf({
-                    requestedModel: modelId,
-                    modelCode: resolvedModelType,
-                    displayName: requestedModelName,
-                    upstreamModel: turnResult.model,
-                  }),
-                  choices: [
-                    {
-                      index: 0,
-                      message: {
-                        role: "assistant",
-                        content: answerText || (turnResult.toolCalls.length ? null : ""),
-                        ...(turnResult.reasoning
-                          ? { reasoning_content: turnResult.reasoning, reasoning: turnResult.reasoning }
-                          : {}),
-                        ...(turnResult.toolCalls.length
-                          ? {
-                              tool_calls: turnResult.toolCalls.map((toolCall) => ({
-                                id: toolCall.id,
-                                type: "function",
-                                function: { name: toolCall.name, arguments: toolCall.arguments },
-                              })),
-                            }
-                          : {}),
+                return Response.json(
+                  {
+                    id: `chatcmpl-${crypto.randomUUID()}`,
+                    object: "chat.completion",
+                    created: Math.floor(Date.now() / 1000),
+                    model: echoedModelOf({
+                      requestedModel: modelId,
+                      modelCode: resolvedModelType,
+                      displayName: requestedModelName,
+                      upstreamModel: turnResult.model,
+                    }),
+                    choices: [
+                      {
+                        index: 0,
+                        message: {
+                          role: "assistant",
+                          content: answerText || (turnResult.toolCalls.length ? null : ""),
+                          ...(turnResult.reasoning
+                            ? { reasoning_content: turnResult.reasoning, reasoning: turnResult.reasoning }
+                            : {}),
+                          ...(turnResult.toolCalls.length
+                            ? {
+                                tool_calls: turnResult.toolCalls.map((toolCall) => ({
+                                  id: toolCall.id,
+                                  type: "function",
+                                  function: { name: toolCall.name, arguments: toolCall.arguments },
+                                })),
+                              }
+                            : {}),
+                        },
+                        finish_reason: turnResult.toolCalls.length ? "tool_calls" : "stop",
                       },
-                      finish_reason: turnResult.toolCalls.length ? "tool_calls" : "stop",
-                    },
-                  ],
-                  usage: usageOf(turnResult),
-                })
+                    ],
+                    usage: usageOf(turnResult),
+                  },
+                  { headers: ignoredChatHeaders },
+                )
               } catch (errorObject) {
                 return errorResponse(errorObject, { authorization: credential.authorization })
               }
@@ -826,6 +861,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                 "content-type": "text/event-stream; charset=utf-8",
                 "cache-control": "no-cache",
                 connection: "keep-alive",
+                ...ignoredChatHeaders,
               },
             })
           },
@@ -840,7 +876,10 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
           try {
             failureMessage = JSON.parse(failureText)?.error?.message || ""
           } catch {}
-          return withExportAction({ error: failureMessage || "灵犀令牌不可用，请重新登录", signIn: "expired" })
+          return withExportAction(
+            { error: failureMessage || "灵犀令牌不可用，请重新登录", signIn: "expired" },
+            { includeCredentials: resolveIncludeCredentials({ options }) },
+          )
         }
         const activeCredential = credentialState.credential
         const expired = isExpired(activeCredential)
@@ -857,18 +896,27 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
           if (memberPlan) planName = memberPlan
         } catch {}
 
-        return withExportAction({
-          ...(planName ? { plan: planName } : {}),
-          user: accountLabel(activeCredential) || undefined,
-          signIn: expired ? "expired" : "kept",
-          windows: tokenWindows,
-        })
+        return withExportAction(
+          {
+            ...(planName ? { plan: planName } : {}),
+            user: accountLabel(activeCredential) || undefined,
+            signIn: expired ? "expired" : "kept",
+            windows: tokenWindows,
+          },
+          { includeCredentials: resolveIncludeCredentials({ options }) },
+        )
       },
 
       async action(_getAuth, _provider, { id: actionId } = {}) {
         if (actionId !== EXPORT_ACTION_ID) return { message: `未知动作：${String(actionId ?? "")}` }
         try {
-          return exportAccountsMessage({ providers: [PROVIDER], home: options.homeDirectory })
+          const includeCredentials = resolveIncludeCredentials({ options })
+          return exportAccountsMessage({
+            providers: [PROVIDER],
+            home: options.homeDirectory,
+            options,
+            includeCredentials,
+          })
         } catch (error) {
           return { message: `导出失败：${String(error?.message ?? error).slice(0, 280)}` }
         }

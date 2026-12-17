@@ -425,3 +425,34 @@ test("登录候选校验：校验通过返回 userId；未提供校验函数时�
   assert.equal(directResult.status, "accepted")
   assert.equal(directResult.userId, undefined)
 })
+
+test("登录候选校验：verify 抛异常且文案含令牌/手机号时脱敏并进入退避", async () => {
+  let currentTime = 5_000_000
+  const candidate = {
+    key: "13800138000|token-throw",
+    phone: "13800138000",
+    token: "token-throw-1234567890",
+    authorization: "Basic dG9rZW4tdGhyb3ctMTIzNDU2Nzg5MA==",
+  }
+  const candidateGate = createLoginCandidateGate({
+    now: () => currentTime,
+    verify: async () => {
+      throw new Error("网络错误 Authorization: Basic dG9rZW4tdGhyb3ctMTIzNDU2Nzg5MA== 13800138000")
+    },
+  })
+  candidateGate.beginRound()
+  const rejectedResult = await candidateGate.attempt(candidate)
+  assert.equal(rejectedResult.status, "rejected")
+  assert.ok(!rejectedResult.reason.includes("dG9rZW4tdGhyb3ctMTIzNDU2Nzg5MA=="))
+  assert.ok(!rejectedResult.reason.includes("13800138000"))
+  assert.match(rejectedResult.reason, /\[REDACTED\]/)
+  assert.match(rejectedResult.reason, /138\*\*\*\*8000/)
+  candidateGate.beginRound()
+  const deferredResult = await candidateGate.attempt(candidate)
+  assert.equal(deferredResult.status, "deferred")
+  assert.equal(deferredResult.retryAfterMs, 2000)
+  currentTime += 1999
+  candidateGate.beginRound()
+  const stillDeferred = await candidateGate.attempt(candidate)
+  assert.equal(stillDeferred.status, "deferred")
+})

@@ -1,4 +1,9 @@
-import { DEFAULT_FIRST_PACKET_TIMEOUT_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, UpstreamError, postChat } from "./api.mjs"
+import {
+  UpstreamError,
+  configuredFirstPacketTimeoutMs,
+  configuredStreamIdleTimeoutMs,
+  postChat,
+} from "./api.mjs"
 import { DEFAULT_BUDGET, DEFAULT_HISTORY_BUDGET, buildPromptText, buildTurnPayload } from "./prompt.mjs"
 import { redactSummary, redactText } from "./redact.mjs"
 import {
@@ -92,8 +97,8 @@ export async function runTurn(opts) {
     onDelta = () => {},
     onReasoning = () => {},
     onModel = () => {},
-    idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-    firstPacketTimeoutMs = DEFAULT_FIRST_PACKET_TIMEOUT_MS,
+    idleTimeoutMs = configuredStreamIdleTimeoutMs(),
+    firstPacketTimeoutMs = configuredFirstPacketTimeoutMs(),
   } = opts
 
   let budget = Number(opts.budget) || DEFAULT_BUDGET

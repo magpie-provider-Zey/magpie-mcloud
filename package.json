@@ -10,8 +10,10 @@
     "src/",
     "tools/",
     "docs/",
+    "assets",
     "README.md",
     "NOTICE.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "keywords": [
@@ -28,6 +30,7 @@
     "移动云盘"
   ],
   "license": "MIT",
+  "author": "Zey0829",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },
@@ -51,5 +54,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/magpie-provider-Zey/magpie-mcloud.git"
+  },
+  "homepage": "https://github.com/magpie-provider-Zey/magpie-mcloud#readme",
+  "bugs": {
+    "url": "https://github.com/magpie-provider-Zey/magpie-mcloud/issues"
   }
 }

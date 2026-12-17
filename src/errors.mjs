@@ -1,5 +1,11 @@
 import { AUTH_CODE, AUTH_CODE_NO_VERSION, MODEL_UNAVAILABLE_CODE, OVER_LIMIT_CODE, PERMISSION_CODE } from "./protocol.mjs"
-import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_RISK_COOLDOWN_MS, MAX_COOLDOWN_MS, noteAccountCooldown } from "./cooldown.mjs"
+import {
+  DEFAULT_QUOTA_COOLDOWN_MS,
+  DEFAULT_RATE_LIMIT_COOLDOWN_MS,
+  DEFAULT_RISK_COOLDOWN_MS,
+  configuredMaxCooldownMs,
+  noteAccountCooldown,
+} from "./cooldown.mjs"
 import { redactText } from "./redact.mjs"
 
 export const CODES = Object.freeze({
@@ -185,7 +191,7 @@ export function errorResponse(err, context = {}) {
     const retryHint = retrySeconds ? `请约 ${retrySeconds} 秒后再试` : "请稍后再试"
     const retryMessage = `${message || "上游返回 429"}（已被上游限流，${retryHint}；本插件不会自动重试）`
     const responseHeaders = passthroughHeadersOf(errHeaders, retrySeconds ? { "retry-after": String(retrySeconds) } : {})
-    markCooldown(Math.min(MAX_COOLDOWN_MS, Math.max(1000, retryAfterMs || DEFAULT_RATE_LIMIT_COOLDOWN_MS)))
+    markCooldown(Math.min(configuredMaxCooldownMs(), Math.max(1000, retryAfterMs || DEFAULT_RATE_LIMIT_COOLDOWN_MS)))
     return jsonError(429, retryMessage, CODES.rateLimited, "rate_limited", responseHeaders)
   }
   if (httpStatus === 501) return jsonError(501, message || upstreamFallback(501), CODES.notImplemented, "not_implemented", plainHeaders)

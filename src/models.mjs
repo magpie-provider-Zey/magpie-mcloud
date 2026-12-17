@@ -102,7 +102,7 @@ export function modelEntry({ id, name, apiId, supportsThinking = true, kind = "c
     modalities: isChat ? { input: ["text", "image"], output: ["text"] } : { input: ["text"], output: [kind] },
     tool_call: toolcall,
     capabilities: {
-      temperature: isChat,
+      temperature: false,
       reasoning: isChat && supportsThinking,
       toolcall,
       attachment: isChat,

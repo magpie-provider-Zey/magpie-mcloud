@@ -338,3 +338,187 @@ test("账号级模型闸门：不同模型并发排空在途轮次，不串味",
   assert.deepEqual(alphaResult, { startModel: "model-alpha", endModel: "model-alpha" })
   assert.deepEqual(betaResult, { startModel: "model-beta", endModel: "model-beta" })
 })
+
+test("single-flight 取消：一个等待者取消不影响其他等待者，也不中止在途请求", async () => {
+  resetAccountCaches()
+  const authorization = "Basic single-flight-cancel-partial"
+  let fetchCount = 0
+  let sawAbort = false
+  const fetchImpl = (_url, init) =>
+    new Promise((resolveRequest, rejectRequest) => {
+      fetchCount += 1
+      const abortSignal = init?.signal
+      const onAbort = () => {
+        sawAbort = true
+        rejectRequest(abortSignal.reason || new DOMException("aborted", "AbortError"))
+      }
+      if (abortSignal?.aborted) return onAbort()
+      abortSignal?.addEventListener("abort", onAbort, { once: true })
+      setTimeout(() => {
+        abortSignal?.removeEventListener?.("abort", onAbort)
+        resolveRequest(jsonResponse({ success: true, data: { userDomainId: "u-cancel-partial" } }))
+      }, 30)
+    })
+  const firstController = new AbortController()
+  const firstPromise = ensureUserId({ authorization, fetchImpl, signal: firstController.signal })
+  const secondPromise = ensureUserId({ authorization, fetchImpl })
+  setTimeout(() => firstController.abort(new DOMException("caller left", "AbortError")), 5)
+  await assert.rejects(firstPromise, (leftError) => leftError?.name === "AbortError" || /caller left/.test(String(leftError?.message)))
+  assert.equal(await secondPromise, "u-cancel-partial")
+  assert.equal(fetchCount, 1)
+  assert.equal(sawAbort, false, "还有等待者时不能取消共享请求")
+})
+
+test("single-flight 取消：所有等待者取消后中止在途请求，之后重试能恢复", async () => {
+  resetAccountCaches()
+  const authorization = "Basic single-flight-cancel-all"
+  let fetchCount = 0
+  let sawAbort = false
+  let hangingMode = true
+  const fetchImpl = (_url, init) =>
+    new Promise((resolveRequest, rejectRequest) => {
+      fetchCount += 1
+      if (!hangingMode) return resolveRequest(jsonResponse({ success: true, data: { userDomainId: "u-cancel-all" } }))
+      const abortSignal = init?.signal
+      const onAbort = () => {
+        sawAbort = true
+        rejectRequest(abortSignal.reason || new DOMException("aborted", "AbortError"))
+      }
+      if (abortSignal?.aborted) return onAbort()
+      abortSignal?.addEventListener("abort", onAbort, { once: true })
+    })
+  const firstController = new AbortController()
+  const secondController = new AbortController()
+  const firstPromise = ensureUserId({ authorization, fetchImpl, signal: firstController.signal })
+  const secondPromise = ensureUserId({ authorization, fetchImpl, signal: secondController.signal })
+  setTimeout(() => {
+    firstController.abort(new DOMException("first cancelled", "AbortError"))
+    secondController.abort(new DOMException("second cancelled", "AbortError"))
+  }, 10)
+  await assert.rejects(firstPromise, (firstError) => firstError?.name === "AbortError")
+  await assert.rejects(secondPromise, (secondError) => secondError?.name === "AbortError")
+  assert.equal(fetchCount, 1)
+  assert.equal(sawAbort, true, "所有等待者都取消后要中止在途请求")
+  await delayMs(10)
+  hangingMode = false
+  assert.equal(await ensureUserId({ authorization, fetchImpl }), "u-cancel-all")
+  assert.equal(fetchCount, 2)
+})
+
+test("single-flight 取消：已取消的 signal 立即拒绝，不启动共享请求", async () => {
+  resetAccountCaches()
+  const authorization = "Basic single-flight-cancel-pre"
+  let fetchCount = 0
+  const abortedController = new AbortController()
+  abortedController.abort(new DOMException("already gone", "AbortError"))
+  await assert.rejects(
+    () =>
+      ensureUserId({
+        authorization,
+        fetchImpl: async () => {
+          fetchCount += 1
+          return jsonResponse({ success: true, data: { userDomainId: "u-never" } })
+        },
+        signal: abortedController.signal,
+      }),
+    (abortFailure) => abortFailure?.name === "AbortError",
+  )
+  assert.equal(fetchCount, 0)
+})
+
+test("并发切换：等待排空期间同模型新请求并入当前模型，不提前切到新模型", async () => {
+  resetAccountCaches()
+  const world = createModelWorld()
+  const authorization = "Basic gate-join-current-token"
+  let releaseFirstAlpha
+  const firstAlphaGate = new Promise((resolveGate) => {
+    releaseFirstAlpha = resolveGate
+  })
+  let markFirstAlphaStarted
+  const firstAlphaStarted = new Promise((resolveStarted) => {
+    markFirstAlphaStarted = resolveStarted
+  })
+  let betaStarted = false
+  const alphaOnePromise = runWithAccountModel({
+    authorization,
+    modelType: "model-alpha",
+    fetchImpl: world.fetchImpl,
+    task: async () => {
+      markFirstAlphaStarted()
+      await firstAlphaGate
+      return world.modelOf()
+    },
+  })
+  await firstAlphaStarted
+  const betaPromise = runWithAccountModel({
+    authorization,
+    modelType: "model-beta",
+    fetchImpl: world.fetchImpl,
+    task: async () => {
+      betaStarted = true
+      await delayMs(5)
+      return world.modelOf()
+    },
+  })
+  await delayMs(20)
+  assert.deepEqual(world.switchCalls, ["model-alpha"], "alpha 在途时不能提前切到 beta")
+  assert.equal(betaStarted, false)
+  const alphaTwoResult = await runWithAccountModel({
+    authorization,
+    modelType: "model-alpha",
+    fetchImpl: world.fetchImpl,
+    task: async () => {
+      await delayMs(10)
+      return world.modelOf()
+    },
+  })
+  assert.equal(alphaTwoResult, "model-alpha")
+  assert.equal(betaStarted, false, "beta 必须等 alpha 全部结束")
+  releaseFirstAlpha()
+  const [alphaOneResult, betaResult] = await Promise.all([alphaOnePromise, betaPromise])
+  assert.equal(alphaOneResult, "model-alpha")
+  assert.equal(betaResult, "model-beta")
+  assert.deepEqual(world.switchCalls, ["model-alpha", "model-beta"])
+})
+
+test("并发切换：排空等待被取消时返回 AbortError，不切换模型，在途继续", async () => {
+  resetAccountCaches()
+  const world = createModelWorld()
+  const authorization = "Basic gate-cancel-drain-token"
+  let releaseAlpha
+  const alphaGate = new Promise((resolveGate) => {
+    releaseAlpha = resolveGate
+  })
+  let markAlphaStarted
+  const alphaStarted = new Promise((resolveStarted) => {
+    markAlphaStarted = resolveStarted
+  })
+  const alphaPromise = runWithAccountModel({
+    authorization,
+    modelType: "model-alpha",
+    fetchImpl: world.fetchImpl,
+    task: async () => {
+      markAlphaStarted()
+      await alphaGate
+      return world.modelOf()
+    },
+  })
+  await alphaStarted
+  const betaController = new AbortController()
+  const betaPromise = runWithAccountModel({
+    authorization,
+    modelType: "model-beta",
+    fetchImpl: world.fetchImpl,
+    signal: betaController.signal,
+    task: async () => {
+      throw new Error("被取消的请求不应执行任务")
+    },
+  })
+  await delayMs(15)
+  betaController.abort(new DOMException("beta cancelled", "AbortError"))
+  await assert.rejects(betaPromise, (cancelFailure) => cancelFailure?.name === "AbortError")
+  assert.deepEqual(world.switchCalls, ["model-alpha"])
+  releaseAlpha()
+  assert.equal(await alphaPromise, "model-alpha")
+  assert.deepEqual(world.switchCalls, ["model-alpha"])
+})

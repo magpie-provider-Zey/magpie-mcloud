@@ -1,3 +1,4 @@
+import { envInteger } from "./config.mjs"
 import { redactText } from "./redact.mjs"
 
 export const CLIENT_INFO = "||9|7.18.1|shell|shellVs|visitorId||android 13||||||"
@@ -5,6 +6,21 @@ export const CLIENT_INFO = "||9|7.18.1|shell|shellVs|visitorId||android 13||||||
 export const DEFAULT_JSON_TIMEOUT_MS = 30_000
 export const DEFAULT_FIRST_PACKET_TIMEOUT_MS = 60_000
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000
+export const MAX_TIMEOUT_MS = 3_600_000
+
+export function configuredFirstPacketTimeoutMs(env = process.env) {
+  return envInteger(env, "MCLOUD_FIRST_PACKET_TIMEOUT_MS", DEFAULT_FIRST_PACKET_TIMEOUT_MS, {
+    min: 1,
+    max: MAX_TIMEOUT_MS,
+  })
+}
+
+export function configuredStreamIdleTimeoutMs(env = process.env) {
+  return envInteger(env, "MCLOUD_STREAM_IDLE_TIMEOUT_MS", DEFAULT_STREAM_IDLE_TIMEOUT_MS, {
+    min: 1,
+    max: MAX_TIMEOUT_MS,
+  })
+}
 
 export function requestSignalWithTimeout(signal, timeoutMs) {
   const timeoutValue = Number(timeoutMs)
@@ -124,7 +140,7 @@ export async function postChat({
   signal,
   fetchImpl = fetch,
   tid,
-  timeoutMs = DEFAULT_FIRST_PACKET_TIMEOUT_MS,
+  timeoutMs = configuredFirstPacketTimeoutMs(),
 } = {}) {
   const requestBody = {
     userId,

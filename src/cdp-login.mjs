@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
+
+import { redactText } from "./redact.mjs"
 import fileSystem from "node:fs"
 import operatingSystem from "node:os"
 import path from "node:path"
@@ -459,7 +461,7 @@ export function createLoginCandidateGate({ verify, now = Date.now, backoff = log
       }
       const verificationResult = await verify(candidateEntry.authorization).catch((verifyError) => ({
         ok: false,
-        reason: String(verifyError?.message || verifyError),
+        reason: redactText(String(verifyError?.message || verifyError)),
       }))
       const attempts = (existingState?.attempts || 0) + 1
       if (verificationResult?.ok) {
@@ -471,7 +473,7 @@ export function createLoginCandidateGate({ verify, now = Date.now, backoff = log
           result: verificationResult,
         }
       }
-      const failureReason = verificationResult?.reason || "令牌没通过校验"
+      const failureReason = redactText(String(verificationResult?.reason || "令牌没通过校验"))
       candidateStates.set(candidateIdentity, {
         attempts,
         nextAttemptAt: now() + backoff(attempts),

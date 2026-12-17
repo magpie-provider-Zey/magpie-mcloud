@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## 0.1.25-local.20261217-r4 — 2026-12-17 文档统一（bohr 风格）
+
+改了什么：
+- README 按 bohr 风格重写：居中图标头、徽章、模型分组表、选项与环境变量表、导出账号脱敏规则、文件对照与已知限制；保留全部既有事实与限制，不写本机路径。
+- NOTICE 吸收原 `PROVENANCE.md` 的来源、基线、三轮打磨与测试/验收数字，补充第 4 轮文档记录与安全边界。
+- 新增 `assets/icon.png`（由 `src/icon.mjs` 图标渲染，256×256）、`.gitattributes`（LF + PNG 二进制）与 `.github/workflows/test.yml`（语法检查、`node tools/check.mjs`、`node --test`）；`package.json` 仓库字段指向 `https://github.com/magpie-provider-Zey/magpie-mcloud`，补 `author`/`homepage`/`bugs`，`files` 移除 `PROVENANCE.md` 并加入 `CHANGELOG.md`、`assets`。
+- 删除 `PROVENANCE.md`；不改插件代码、测试语义、已安装插件目录与补丁集；不执行 git commit/push。
+
+怎么验证：
+- `node --test`：296 项全部通过，0 失败，exit 0。
+- `node tools/check.mjs`：15 项全部通过，exit 0。
+- 文档改动检查：README 行数在上限内、相对链接可达、环境变量名覆盖、无真实凭据/手机号/本机路径。
+
+## 0.1.25-local.20261217-r3 — 2026-12-17 第三轮更高标准增量打磨（本地补丁）
+
+改了什么：
+- 导出账号安全（默认脱敏）：`src/export-accounts.mjs` 默认只导出脱敏元数据（手机号打码、`access`/`refresh`/`authorization` 等字段写 `[REDACTED]`、记录标 `credentialsRedacted: true`）；完整凭据仅在显式 `includeCredentials`、插件选项 `exportCredentials` 或环境变量 `MCLOUD_EXPORT_CREDENTIALS=1` 下导出，文件名区分 `credentials`，写后校验 0600（POSIX）并拒绝可被他人写入的目标目录；动作确认文案随模式切换。
+- OpenAI 参数边界：新增 `src/params.mjs`；`temperature`/`top_p`/`max_tokens`/`max_completion_tokens`/`stop` 校验类型与范围（非法 400，不打上游），合法但上游不支持的值忽略并写入响应头 `x-magpie-ignored-params`（JSON 与 SSE）；`response_format` 只接受默认文本，`json_object`/`json_schema` 明确 400；图片 `response_format` 新增支持 `url`（不下载）与 `b64_json`（默认），非法值 400；模型能力声明 `capabilities.temperature` 改为 `false`。
+- 韧性与并发：新增 `src/config.mjs` 与 `src/pacing.mjs`（按账号哈希的最小请求间隔 + 抖动，支持取消并回滚槽位，默认 0 = 关闭）；接入聊天与图片生成；`src/cooldown.mjs` 增加冷却过期清理与短时间重复命中 2 倍递增（封顶受 `MCLOUD_MAX_COOLDOWN_MS` 约束）；single-flight 对已取消 signal 不再启动共享请求；CDP 登录校验失败原因经 `redactText` 脱敏。
+- 可配置环境变量：`MCLOUD_FIRST_PACKET_TIMEOUT_MS`（60000）、`MCLOUD_STREAM_IDLE_TIMEOUT_MS`（120000）、`MCLOUD_MAX_COOLDOWN_MS`（1800000）、`MCLOUD_REQUEST_INTERVAL_MS`（0）、`MCLOUD_REQUEST_JITTER_PCT`（20）、`MCLOUD_EXPORT_CREDENTIALS`（关）；非法值回落默认。
+- 测试与检查：新增 `tests/plugin-r3.test.mjs`、`tests/pacing.test.mjs`，扩充导出、冷却、single-flight 取消、并发切换、CDP 登录、上传边界测试（262 → 296）；`tools/check.mjs` 从 12 项扩到 15 项（导出默认脱敏、环境变量文档覆盖、能力声明一致）；来源与轮次记录并入 `NOTICE.md`；README/protocol/NOTICE 同步。
+
+怎么验证：
+- `node --test`：296 项全部通过，0 失败，0 skipped，exit 0。
+- `node tools/check.mjs`：15 项全部通过，exit 0（含无注释、短名、错误码词表、文档行数上限 README 80 / parity 45 / protocol 260）。
+- 改动与新增 `.mjs` 文件 `node --check` 全部 exit 0；补丁集在 `_upstream/mcloud-0.1.25` 临时副本上实测 `git apply --check`、apply 与 `reapply.ps1` 通过。
+- 证据档位：单元/端到端 mock + 静态审查；改后未重载插件。
+
+未验证：
+- 未执行 `magpie plugin off/on`、未重启网关、未 reload、未发真实上游请求；运行中的 3425 是否加载新代码未验证。
+- 未在真实账号复测：`response_format` 行为、`x-magpie-ignored-params` 宿主处理、图片 `response_format=url` 的签名地址可用性、真实节流/冷却递增/429 Retry-After、环境变量超时在长流上的表现、导出完整凭据时的 Windows ACL 实际效果。
+- 上游仓库 404 与 `plugins.json` `autoUpdate` 状态未在本轮改动（需主会话决定）。
+
 ## 0.1.25-local.20261217-r2 — 2026-12-17 第二轮深度打磨（本地补丁）
 
 改了什么：

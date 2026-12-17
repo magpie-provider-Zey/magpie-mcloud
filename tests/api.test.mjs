@@ -10,6 +10,8 @@ const {
   DEFAULT_JSON_TIMEOUT_MS,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   UpstreamError,
+  configuredFirstPacketTimeoutMs,
+  configuredStreamIdleTimeoutMs,
   postChat,
   postJson,
   requestSignalWithTimeout,
@@ -28,6 +30,17 @@ test("默认超时常量：JSON 30 秒、首包 60 秒、流式空闲 120 秒，
   assert.equal(DEFAULT_FIRST_PACKET_TIMEOUT_MS, 60_000)
   assert.equal(DEFAULT_STREAM_IDLE_TIMEOUT_MS, 120_000)
   assert.equal(apiModule.DEFAULT_STREAM_TIMEOUT_MS, undefined)
+})
+
+test("超时环境变量：合法值覆盖默认，空值/非数字/越界回落默认", () => {
+  assert.equal(configuredFirstPacketTimeoutMs({}), 60_000)
+  assert.equal(configuredStreamIdleTimeoutMs({}), 120_000)
+  assert.equal(configuredFirstPacketTimeoutMs({ MCLOUD_FIRST_PACKET_TIMEOUT_MS: "1500" }), 1500)
+  assert.equal(configuredStreamIdleTimeoutMs({ MCLOUD_STREAM_IDLE_TIMEOUT_MS: "2500" }), 2500)
+  assert.equal(configuredFirstPacketTimeoutMs({ MCLOUD_FIRST_PACKET_TIMEOUT_MS: "abc" }), 60_000)
+  assert.equal(configuredFirstPacketTimeoutMs({ MCLOUD_FIRST_PACKET_TIMEOUT_MS: "0" }), 60_000)
+  assert.equal(configuredFirstPacketTimeoutMs({ MCLOUD_FIRST_PACKET_TIMEOUT_MS: "-5" }), 60_000)
+  assert.equal(configuredStreamIdleTimeoutMs({ MCLOUD_STREAM_IDLE_TIMEOUT_MS: "999999999" }), 120_000)
 })
 
 test("postJson：上游挂起时按 timeoutMs 超时中止", async () => {

@@ -214,5 +214,86 @@ const sourceModuleFiles = fileSystem
   }
 }
 
+{
+  const { exportAccountsToFile } = await import(
+    pathToFileURL(path.join(REPOSITORY_ROOT, "src", "export-accounts.mjs")).href
+  )
+  const sampleEntries = [
+    [
+      "mcloud",
+      {
+        type: "oauth",
+        access: "secret-access-value",
+        refresh: "secret-refresh-value",
+        accountId: "13800138000",
+        metadata: { authorization: "Basic c2VjcmV0" },
+      },
+    ],
+  ]
+  const fakeStat = () => ({ mode: 0o600 })
+  let capturedRedacted = ""
+  exportAccountsToFile({
+    entries: sampleEntries,
+    providers: ["mcloud"],
+    home: path.join(REPOSITORY_ROOT, "__fake_home__"),
+    platform: "linux",
+    ensureDir: () => {},
+    chmod: () => {},
+    statFile: fakeStat,
+    writeFile: (_filePath, content) => {
+      capturedRedacted = content
+    },
+  })
+  let capturedFull = ""
+  exportAccountsToFile({
+    entries: sampleEntries,
+    providers: ["mcloud"],
+    home: path.join(REPOSITORY_ROOT, "__fake_home__"),
+    platform: "linux",
+    includeCredentials: true,
+    ensureDir: () => {},
+    chmod: () => {},
+    statFile: fakeStat,
+    writeFile: (_filePath, content) => {
+      capturedFull = content
+    },
+  })
+  const redactedSafe =
+    capturedRedacted.includes("[REDACTED]") &&
+    capturedRedacted.includes("credentialsRedacted") &&
+    !capturedRedacted.includes("secret-access-value") &&
+    !capturedRedacted.includes("secret-refresh-value") &&
+    !capturedRedacted.includes("13800138000")
+  if (!redactedSafe || !capturedFull.includes("secret-access-value")) {
+    checkFailed("导出账号默认没有脱敏，或显式 includeCredentials 导不出完整凭据")
+  } else checkPassed("导出账号默认脱敏，完整凭据只在显式选项下导出")
+}
+
+{
+  const requiredEnvNames = [
+    "MCLOUD_EXPORT_CREDENTIALS",
+    "MCLOUD_FIRST_PACKET_TIMEOUT_MS",
+    "MCLOUD_STREAM_IDLE_TIMEOUT_MS",
+    "MCLOUD_MAX_COOLDOWN_MS",
+    "MCLOUD_REQUEST_INTERVAL_MS",
+    "MCLOUD_REQUEST_JITTER_PCT",
+  ]
+  const docText = readRepositoryFile("README.md") + "\n" + readRepositoryFile("docs/protocol.md")
+  const missingEnvNames = requiredEnvNames.filter((envName) => !docText.includes(envName))
+  if (missingEnvNames.length) checkFailed(`文档没写环境变量：${missingEnvNames.join(", ")}`)
+  else checkPassed(`文档覆盖 ${requiredEnvNames.length} 个新增环境变量`)
+}
+
+{
+  const { fallbackModels } = await import(pathToFileURL(path.join(REPOSITORY_ROOT, "src", "models.mjs")).href)
+  const catalog = fallbackModels()
+  const temperatureOffences = Object.values(catalog)
+    .filter((modelRecord) => modelRecord.capabilities?.temperature !== false)
+    .map((modelRecord) => modelRecord.id)
+  if (temperatureOffences.length) {
+    checkFailed(`capabilities.temperature 应为 false（上游不支持）：${temperatureOffences.join(", ")}`)
+  } else checkPassed("模型能力声明与参数边界一致（temperature=false）")
+}
+
 console.log(failureCount ? `\n${failureCount} 项未通过` : "\n全部通过")
 process.exit(failureCount ? 1 : 0)

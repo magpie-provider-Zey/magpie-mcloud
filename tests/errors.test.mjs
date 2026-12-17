@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { CODES, errorResponse, jsonError, notImplemented, retryAfterMsOf, signInRequired } from "../src/errors.mjs"
-import { accountCooldownRemaining, resetAccountCooldowns } from "../src/cooldown.mjs"
+import { accountCooldownRemaining, noteAccountCooldown, resetAccountCooldowns } from "../src/cooldown.mjs"
 
 async function bodyOf(responseObject) {
   return responseObject.json()
@@ -223,4 +223,57 @@ test("错误文案脱敏：Bearer、Basic、手机号不留原文", async () => 
   assert.ok(!messageText.includes("13800138000"))
   assert.match(messageText, /\[REDACTED\]/)
   assert.match(messageText, /138\*\*\*\*8000/)
+})
+
+test("冷却过期：到期后自动解除，过期后再命中重新计数", () => {
+  resetAccountCooldowns()
+  const authorization = "Basic cooldown-expiry-account"
+  const baseTime = 1_700_000_000_000
+  noteAccountCooldown(authorization, 5_000, baseTime)
+  assert.equal(accountCooldownRemaining(authorization, baseTime + 4_999), 1)
+  assert.equal(accountCooldownRemaining(authorization, baseTime + 5_000), 0)
+  assert.equal(accountCooldownRemaining(authorization, baseTime + 9_000), 0)
+  assert.equal(noteAccountCooldown(authorization, 1_000, baseTime + 9_000), 1_000, "过期后重新从基础时长算")
+  resetAccountCooldowns()
+})
+
+test("冷却递增：短时间重复命中按 2 倍递增，受 MCLOUD_MAX_COOLDOWN_MS 约束", () => {
+  resetAccountCooldowns()
+  const authorization = "Basic cooldown-streak-account"
+  const baseTime = 1_700_000_000_000
+  assert.equal(noteAccountCooldown(authorization, 1_000, baseTime), 1_000)
+  assert.equal(noteAccountCooldown(authorization, 1_000, baseTime + 1_000), 2_000)
+  assert.equal(noteAccountCooldown(authorization, 1_000, baseTime + 3_000), 4_000)
+  assert.equal(noteAccountCooldown(authorization, 1_000, baseTime + 10_000), 8_000)
+  resetAccountCooldowns()
+
+  const savedMax = process.env.MCLOUD_MAX_COOLDOWN_MS
+  process.env.MCLOUD_MAX_COOLDOWN_MS = "5000"
+  try {
+    assert.equal(noteAccountCooldown(authorization, 20_000, baseTime), 5_000)
+  } finally {
+    if (savedMax === undefined) delete process.env.MCLOUD_MAX_COOLDOWN_MS
+    else process.env.MCLOUD_MAX_COOLDOWN_MS = savedMax
+  }
+  resetAccountCooldowns()
+})
+
+test("429：MCLOUD_MAX_COOLDOWN_MS 可收紧冷却上限", async () => {
+  resetAccountCooldowns()
+  const authorization = "Basic cooldown-env-max-account"
+  const savedMax = process.env.MCLOUD_MAX_COOLDOWN_MS
+  process.env.MCLOUD_MAX_COOLDOWN_MS = "4000"
+  try {
+    const responseObject = errorResponse(
+      { status: 429, message: "mega limit", headers: { "retry-after": "99999" } },
+      { authorization },
+    )
+    assert.equal(responseObject.status, 429)
+    const remainingMs = accountCooldownRemaining(authorization)
+    assert.ok(remainingMs > 0 && remainingMs <= 4000, `冷却应受环境上限 4 秒约束，实际 ${remainingMs}`)
+  } finally {
+    if (savedMax === undefined) delete process.env.MCLOUD_MAX_COOLDOWN_MS
+    else process.env.MCLOUD_MAX_COOLDOWN_MS = savedMax
+    resetAccountCooldowns()
+  }
 })
