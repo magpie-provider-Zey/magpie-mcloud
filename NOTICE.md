@@ -8,8 +8,9 @@
 - 本地打磨（提交 2，2026-12-17）：第 1、2 轮，按 magpie-marvis / bohr 标准补强。
 - 本地打磨（第 3 轮，2026-12-17）：导出账号默认脱敏、OpenAI 参数校验与 `x-magpie-ignored-params` 响应头、账号级节流与冷却递增、可配置超时，以及取消/并发/边界测试补强。
 - 文档统一（第 4 轮，2026-12-17）：README / NOTICE / CHANGELOG 按 bohr 风格重写；新增 `assets/icon.png`、`.gitattributes`、`.github/workflows/test.yml`；`package.json` 仓库字段指向 magpie-provider-Zey 组织并更新 `files`；原 `PROVENANCE.md` 删除，来源、基线与轮次记录并入本文件。本轮不改插件代码与测试语义。
+- 公开模型 id 清理与回显归一（第 5 轮，2026-12-17）：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（DeepSeek V4.1 Flash 1017）、`huoshan_glm_5_3` → `glm-5.3`（GLM-5.3），`api.id`/`apiId` 保留上游真实 id，旧 id 仅作请求别名且不列模型表；`echoedModelOf` 把宿主传入的 raw api.id 或 `mcloud/` 前缀归一为公开 id 回显；新增 `tests/plugin-r4.test.mjs`，`tools/check.mjs` 增至 16 项。
 - 基线快照与可重放补丁集保存在维护者本地补丁目录（不入库）；重装或升级后先运行 `reapply.ps1`。
-- 离线测试数量：分叉时 262 项；第 3 轮后 296 项，`node tools/check.mjs` 15/15 通过。分叉时经 3426 shim 实测 8 个渠道非流式与流式均 HTTP 200。
+- 离线测试数量：分叉时 262 项；第 3 轮后 296 项；第 5 轮后 304 项，`node tools/check.mjs` 16/16 通过。分叉时经 3426 shim 实测 8 个渠道非流式与流式均 HTTP 200。
 - 维护者：Zey0829（组织成员）。
 
 ## 性质与代码

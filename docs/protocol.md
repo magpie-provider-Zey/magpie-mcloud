@@ -54,7 +54,7 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 每行一个 `data: {…}`。`flowResult.outContent` 与 `reasoningContent` 是**增量**，拼接才是全文（实测 60 帧拼出完整回答，见 `captures/chat-text.sse`）。收尾看 `finishReason:"stop"` 或 `isTypeWriteEnd`。
 
 流式收尾与超时：`readSse` 支持多行 `data:` 拼接；收到 `finishReason:"stop"` / `isTypeWriteEnd` 或 `data: [DONE]` 后立即停止读取并取消上游 reader，不等连接关闭。默认首包 60 秒、空闲 120 秒超时（超时 504 `upstream_timeout`），不再有 300 秒整请求硬上限。
-响应 `model` 回显规则：仅当 `flowResult.modelType` 与请求等价（目录 id / code / 显示名）时回显请求的 magpie model id；真实换模型或未知值原样透传上游实际值；流式 delta 帧、收尾帧与非流式同一规则。思考内容同时写 `reasoning_content` 与 `reasoning`。
+响应 `model` 回显规则：`flowResult.modelType` 与请求等价（目录 id / 旧 id 别名 / 上游 code / 显示名）时回显目录公开 id（请求为 raw api.id 或带 `mcloud/` 前缀时同样归一为公开 id）；真实换模型或未知值原样透传上游实际值；流式 delta 帧、收尾帧与非流式同一规则。思考内容同时写 `reasoning_content` 与 `reasoning`。
 
 | 字段 | 含义 | 来源 |
 |---|---|---|
@@ -168,7 +168,7 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 
 | 项 | 结论 | 来源 |
 |---|---|---|
-| 真实 id / 名称 | `modelCode` / `description` | 接口字段 |
+| 真实 id / 名称 | 上游 `modelCode` / `description`；对外公开 id 用干净 slug 并与显示名一一对应：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（DeepSeek V4.1 Flash 1017）、`huoshan_glm_5_3` → `glm-5.3`（GLM-5.3），`api.id` / `apiId` 保留上游真实 id；旧 id 仍作请求别名兼容但不列在模型表 | 接口字段 + 宿主 rawId/tell 显示规则 |
 | 生图模型目录 id | `kind=image` 且 id 不含 `image`（大小写不敏感）时目录键/id 加 `-image` 后缀，如 `Seedream-5.0-flash` → `Seedream-5.0-flash-image`；`api.id` / `apiId` 保留上游真实 id；名称不变；`fallbackModels()` 与 `fromAccountConfig()` 同一规则，`provider.models` 与 `/v1/models` 都用这个目录 id | 宿主 DrawsID 路由要求（含 `image`） |
 | 生图请求模型解析 | `/v1/images/generations` 接受已实测可路由的账号默认生图模型别名（`Seedream-5.0-flash-image`、`mcloud/Seedream-5.0-flash-image`、`Seedream-5.0-flash`）；上游请求体无模型字段（见三），固定走账号默认生图模型。`Wan2.7-Image` 等未验证可路由的图片模型返回 501 `not_implemented`，不发上游；响应 `model` 只写上游 `flowResult.modelType`，上游没报就不写（不再回显请求模型） | 真机复测（Seedream）+ 代码审查 |
 | `limit.context` | `maxInputLength`（Qwen 系 800000，DeepSeek/GLM/豆包 40000，九天 9000） | 接口字段 |

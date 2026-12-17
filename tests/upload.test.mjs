@@ -287,7 +287,7 @@ test("模型能力：声明了附件能力", async () => {
   const hooks = await LingxiPlugin({})
   const cfg = {}
   hooks.config(cfg)
-  const modelEntry = cfg.provider.mcloud.models["huoshan_deepseek_v4_1_flash"]
+  const modelEntry = cfg.provider.mcloud.models["deepseek-v4.1-flash-1017"]
   assert.equal(modelEntry.capabilities.attachment, true)
   assert.deepEqual(modelEntry.modalities.input, ["text", "image"])
 })

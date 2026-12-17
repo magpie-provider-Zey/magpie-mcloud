@@ -26,11 +26,12 @@ import {
   PROVIDER,
   PROVIDER_NAME,
   VERIFIED_IMAGE_MODEL_IDS,
-  catalogIdOf,
   echoedModelOf,
   fallbackModels,
   fromAccountConfig,
   isVerifiedImageModel,
+  modelRequestMatches,
+  publicModelNameOf,
 } from "./src/models.mjs"
 import { DEFAULT_BUDGET, DEFAULT_HISTORY_BUDGET } from "./src/prompt.mjs"
 import { redactText } from "./src/redact.mjs"
@@ -203,15 +204,7 @@ function cooldownBlockedResponse(authorization) {
 function findImageModelEntry(modelId, catalog) {
   const rawModelId = String(modelId ?? "").trim().replace(/^mcloud\//, "")
   if (!rawModelId) return null
-  return (
-    Object.values(catalog || {}).find(
-      (modelRecord) =>
-        modelRecord.id === rawModelId ||
-        modelRecord.api?.id === rawModelId ||
-        modelRecord.apiId === rawModelId ||
-        modelRecord.name === rawModelId,
-    ) || null
-  )
+  return Object.values(catalog || {}).find((modelRecord) => modelRequestMatches(modelRecord, rawModelId)) || null
 }
 
 async function verifyCredential(authorization) {
@@ -590,7 +583,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   const matchingModel = accountCatalog.find(
                     (modelItem) => modelItem.kind === "chat" && modelItem.code === resolvedModelType,
                   )
-                  requestedModelName = matchingModel?.name || ""
+                  requestedModelName = publicModelNameOf(resolvedModelType, matchingModel?.name || "")
                 }
               }
             } catch (errorObject) {
@@ -600,12 +593,7 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
             if (modelId && !resolvedModelType) {
               const accountCatalog = await accountModels({ authorization: credential.authorization }).catch(() => null)
               if (accountCatalog) {
-                const mediaModel = accountCatalog.find(
-                  (modelItem) =>
-                    modelItem.code === modelId ||
-                    modelItem.name === modelId ||
-                    catalogIdOf(modelItem.code, modelItem.kind) === modelId,
-                )
+                const mediaModel = accountCatalog.find((modelItem) => modelRequestMatches(modelItem, modelId))
                 if (mediaModel && mediaModel.kind !== "chat") {
                   return jsonError(
                     400,

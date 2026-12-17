@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 
 import { UpstreamError, fetchUserId, getAccountConfig, getAgentList, switchModel } from "./api.mjs"
+import { modelRequestMatches } from "./models.mjs"
 
 const CACHE_TTL_MS = 5 * 60_000
 const HIGHEST_CACHE_ENTRIES = 200
@@ -314,7 +315,9 @@ export async function accountModels({ authorization, fetchImpl = fetch, signal }
 export async function resolveModelType({ authorization, modelId, fetchImpl = fetch, signal } = {}) {
   if (!modelId) return ""
   const models = await accountModels({ authorization, fetchImpl, signal })
-  const matchingModel = models.find((modelItem) => modelItem.kind === "chat" && (modelItem.code === modelId || modelItem.name === modelId))
+  const matchingModel = models.find(
+    (modelItem) => modelItem.kind === "chat" && modelRequestMatches(modelItem, modelId),
+  )
   return matchingModel ? matchingModel.code : ""
 }
 

@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## 0.1.25-local.20261217-r5 — 2026-12-17 公开模型 id 清理与 model 回显归一（同步自安装目录）
+
+改了什么：
+- 公开模型 id 与显示名对齐：`huoshan_deepseek_v4_1_flash` → `deepseek-v4.1-flash-1017`（显示名 `DeepSeek V4.1 Flash 1017`）、`huoshan_glm_5_3` → `glm-5.3`（显示名 `GLM-5.3`）；`api.id`/`apiId` 保留上游真实 id，`fallbackModels()`、`fromAccountConfig()`、`provider.models`、`/v1/models` 与 `config()` 一律输出公开 id 与显示名；旧 id 不列在模型表，仅作请求别名。
+- 请求匹配：`src/models.mjs` 新增 `PUBLIC_MODEL_IDENTITIES`、`normalizeModelId`、`publicModelIdOf`、`publicModelNameOf`、`modelRequestMatches`；`src/account.mjs` `resolveModelType` 与 `index.mjs` 聊天/图片模型判定统一用 `modelRequestMatches`，同时接受公开 id、显示名、上游 code 与旧别名并映射回上游 code。
+- model 回显归一：`echoedModelOf` 请求先归一为目录公开 id（`publicModelIdOf(normalizeModelId(requestedModel))`），宿主传 raw api.id 或带 `mcloud/` 前缀时响应 `model` 不再露出 raw id；等价集继续识别 raw code、公开 id、显示名与别名，真实换模型或未知值原样透传；非流式与流式同规则。
+- 测试与检查：新增 `tests/plugin-r4.test.mjs`（8 项：公开 id、旧别名、显示名、回显矩阵与 `modelRequestMatches`）；`tests/plugin.test.mjs`、`tests/upload.test.mjs`、`tests/plugin-r3.test.mjs` 断言更新为公开 id；`tools/check.mjs` 新增第 16 项（公开 id 与显示名对齐、旧 id 只作别名）；`docs/protocol.md`、`docs/parity.md` 与 README 回显说明同步。
+
+怎么验证：
+- `node --test`：304 项全部通过，0 失败，0 skipped，exit 0（原 296 项 + 新增 8 项）。
+- `node tools/check.mjs`：16 项全部通过，exit 0（含公开模型 id 与显示名规则）。
+- 证据档位：单元/端到端 mock 实跑 + 静态审查；未重载插件，实机未验证。
+
+未验证：
+- 未执行 `magpie plugin off/on`、未重启网关、未 reload、未发真实上游请求；运行中的 3425 是否加载新代码未验证。
+- 宿主 magpie 前端 rawId/tell 展示规则与真实账号流式/非流式回显未在重启后的真实窗口复验。
+
 ## 0.1.25-local.20261217-r4 — 2026-12-17 文档统一（bohr 风格）
 
 改了什么：

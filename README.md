@@ -13,7 +13,7 @@
 
 > 非官方插件，与中国移动、移动云盘、灵犀没有隶属或合作关系。私人仓库，请勿外传或公开分发。
 
-把 [magpie](https://usemagpie.ai) 接到中国移动云盘「灵犀」AI。运行期纯 HTTP、无外部依赖；支持浏览器登录或粘贴令牌、流式/非流式对话、视觉与 PDF/Word、文生图、提示词模拟的工具调用、卡片回答与额度卡片。上游 `baijiu666/magpie-mCloud` 0.1.25 在 2026-12-17 为 HTTP 404，本仓库是独立维护副本；来源、基线、三轮打磨与补丁重放说明见 [NOTICE.md](./NOTICE.md) 与 [CHANGELOG.md](./CHANGELOG.md)，重装或升级后先跑补丁集 `reapply.ps1`。
+把 [magpie](https://usemagpie.ai) 接到中国移动云盘「灵犀」AI。运行期纯 HTTP、无外部依赖；支持浏览器登录或粘贴令牌、流式/非流式对话、视觉与 PDF/Word、文生图、提示词模拟的工具调用、卡片回答与额度卡片。上游 `baijiu666/magpie-mCloud` 0.1.25 在 2026-12-17 为 HTTP 404，本仓库是独立维护副本；来源、基线、多轮打磨与补丁重放说明见 [NOTICE.md](./NOTICE.md) 与 [CHANGELOG.md](./CHANGELOG.md)，重装或升级后先跑补丁集 `reapply.ps1`。
 
 ## 通道与请求
 
@@ -26,14 +26,14 @@
 
 ## 模型目录
 
-兜底表；实际目录以账号 `agent/list` 为准。13 个聊天模型 + 2 个图片模型；全表 `capabilities.temperature=false`。
+兜底表；实际目录以账号 `agent/list` 为准。13 个聊天模型 + 2 个图片模型；全表 `capabilities.temperature=false`。公开 id 用 slug（`api.id`/`apiId` 保留上游 code，旧 id 仅作请求别名，不列在模型表）。
 
 | 模型 id（显示名） | 上下文 | thinking | toolcall |
 |---|---|---:|---|
 | `blian_qwen38_max` Qwen3.8-Max；`blian_qwen38_flash` Qwen3.8-Flash；`blian_qwen37_plus` Qwen3.7-Plus；`blian_qwen36_plus` Qwen3.6-Plus；`blian_qwen35_plus` Qwen3.5-Plus | 800000 | 是 | 是 |
-| `huoshan_deepseek_v4_1_flash` DeepSeek-V4.1-Flash | 40000 | 否 | 是 |
+| `deepseek-v4.1-flash-1017` DeepSeek V4.1 Flash 1017（上游 `huoshan_deepseek_v4_1_flash`） | 40000 | 否 | 是 |
 | `blian_deepseek_v4_pro` DeepSeek-V4-Pro；`blian_deepseek_v4_flash` DeepSeek-V4-Flash；`vlm_huoshan_2_0_lite_thinking_vision` 豆包-2.0-Lite；`vlm_huoshan_2_0_mini_thinking_vision` 豆包-2.0-Mini；`moma_glm_5_2` GLM-5.2 | 40000 | 是 | 是 |
-| `huoshan_glm_5_3` GLM-5.3 | 40000 | 否 | 否 |
+| `glm-5.3` GLM-5.3（上游 `huoshan_glm_5_3`） | 40000 | 否 | 否 |
 | `jiutian` 九天大模型 | 9000 | 否 | 否 |
 | `Seedream-5.0-flash-image` Seedream-5.0-flash；`Wan2.7-Image` Wan2.7-Image | 图片 | 否 | 否 |
 
@@ -55,14 +55,14 @@
 
 ## 文件对照
 
-- 入口与核心：`index.mjs` 插件入口（config、auth 登录/额度/冷却检查、loader `/models` `/images/generations` 聊天 SSE、provider.models）；`src/account.mjs` userId/模型目录缓存（哈希键、single-flight、last-good）与账号级模型读写闸门；`src/api.mjs` 上游 HTTP（首包超时、JSON/流式、`UpstreamError`）；`src/chat.mjs` 单轮对话（SSE、工具调用、超长/空流重试、思考内容）；`src/protocol.mjs` SSE frame 解析与 `readSse`；`src/errors.mjs` 错误映射；`src/models.mjs` 模型条目、目录 id、已验证生图模型与 model 回显规则；`src/images.mjs` 文生图请求与流解析；`src/usage.mjs` 额度与套餐。
+- 入口与核心：`index.mjs` 插件入口（config、auth 登录/额度/冷却检查、loader `/models` `/images/generations` 聊天 SSE、provider.models）；`src/account.mjs` userId/模型目录缓存（哈希键、single-flight、last-good）与账号级模型读写闸门；`src/api.mjs` 上游 HTTP（首包超时、JSON/流式、`UpstreamError`）；`src/chat.mjs` 单轮对话（SSE、工具调用、超长/空流重试、思考内容）；`src/protocol.mjs` SSE frame 解析与 `readSse`；`src/errors.mjs` 错误映射；`src/models.mjs` 模型条目、公开 id 与旧别名、目录 id、已验证生图模型与 model 回显规则；`src/images.mjs` 文生图请求与流解析；`src/usage.mjs` 额度与套餐。
 - 其余模块与文档：`src/redact.mjs` 脱敏；`src/cooldown.mjs` 账号冷却；`src/upload.mjs` 附件上传（三步，complete 失败明确报错且不写缓存）；`src/cdp-login.mjs` CDP 登录窗口与候选令牌去重/退避；`src/browser-runtime.mjs` 浏览器运行时；`src/config.mjs`/`src/pacing.mjs`/`src/params.mjs` 环境变量、账号级节流、OpenAI 参数校验；`src/export-accounts.mjs` 导出账号；`src/credential.mjs` 凭据解析；`src/tools.mjs` 工具；`src/prompt.mjs` 提示词与历史切分；`src/icon.mjs` 图标；`docs/protocol.md` 协议证据；`docs/parity.md` 11 维对齐；`docs/reverse/mcloud/` 逆向证据；`tests/` 离线测试；`tools/check.mjs` 交付检查；`NOTICE.md` 来源；`CHANGELOG.md` 变更日志。
 
 ## 已知限制
 
 - 工具调用为提示词模拟；无视频/语音模型；上游返回卡片或非回答指令时按正文归因，不驱动 App 端卡片操作。
 - 生图请求体无模型字段，固定走账号默认生图模型；当前仅实测可路由 `Seedream-5.0-flash`（目录 id `Seedream-5.0-flash-image`）；请求 `Wan2.7-Image` 等未验证图片模型返回 501；响应 `model` 只写上游实际 `flowResult.modelType`，上游没报就不写。
-- 流式 `model` 只在 `flowResult.modelType` 与请求等价（目录 id/code/显示名）时回显请求 id；真实换模型或未知值原样透传；SSE 默认首包 60 秒、空闲 120 秒超时，收到 `finishReason:stop` 或 `[DONE]` 即停读取消，不再有 300 秒整请求上限。
+- `model` 回显（非流式与流式同规则）：`flowResult.modelType` 与请求等价（公开 id / 旧 id 别名 / 上游 code / 显示名）时回显目录公开 id（宿主传 raw api.id 或 `mcloud/` 前缀也归一为公开 id）；真实换模型或未知值原样透传；SSE 默认首包 60 秒、空闲 120 秒超时，收到 `finishReason:stop` 或 `[DONE]` 即停读取消，不再有 300 秒整请求上限。
 - 账号级 429/风控/额度冷却会影响该账号后续请求；本地冷却最长受 `MCLOUD_MAX_COOLDOWN_MS`（默认 30 分钟）约束，不原地等待超长 `Retry-After`；模型缓存与目录以账号为键，并发切换按账号排队；更多协议细节、证据与未验证项见 `docs/protocol.md`、`docs/parity.md` 与 `CHANGELOG.md`。
 
 ## 安装与测试
@@ -72,8 +72,8 @@ magpie plugin add github:magpie-provider-Zey/magpie-mcloud
 node --test && node tools/check.mjs && node --check index.mjs
 ```
 
-CI 在 `.github/workflows/test.yml` 运行语法检查、`node tools/check.mjs` 与 `node --test`；离线测试 296 项、检查 15 项。
+CI 在 `.github/workflows/test.yml` 运行语法检查、`node tools/check.mjs` 与 `node --test`；离线测试 304 项、检查 16 项。
 
 ## 许可与来源
 
-MIT，见 [LICENSE](./LICENSE)；来源、基线、三轮打磨与补丁说明见 [NOTICE.md](./NOTICE.md)，变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
+MIT，见 [LICENSE](./LICENSE)；来源、基线、多轮打磨与补丁说明见 [NOTICE.md](./NOTICE.md)，变更记录见 [CHANGELOG.md](./CHANGELOG.md)。

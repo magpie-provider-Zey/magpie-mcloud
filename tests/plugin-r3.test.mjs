@@ -318,7 +318,7 @@ test("流式：同一流中真实换模型，前后帧分别用对应上游模�
   const sseEvents = parseSseEvents(await fetchResponse.text())
   const contentEvents = sseEvents.filter((eventItem) => eventItem.choices?.[0]?.delta?.content)
   assert.equal(contentEvents.length, 2)
-  assert.equal(contentEvents[0].model, "huoshan_deepseek_v4_1_flash", "换模型前的帧回显请求模型")
+  assert.equal(contentEvents[0].model, "deepseek-v4.1-flash-1017", "换模型前的帧回显请求模型对应的公开 id")
   assert.equal(contentEvents[1].model, "blian_qwen38_flash", "换模型后的帧用上游实际模型")
   const finalUsageEvent = sseEvents.find(
     (eventItem) => Array.isArray(eventItem.choices) && eventItem.choices.length === 0 && eventItem.usage,

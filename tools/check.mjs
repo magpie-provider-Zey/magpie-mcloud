@@ -295,5 +295,40 @@ const sourceModuleFiles = fileSystem
   } else checkPassed("模型能力声明与参数边界一致（temperature=false）")
 }
 
+{
+  const { fallbackModels, PUBLIC_MODEL_IDENTITIES } = await import(
+    pathToFileURL(path.join(REPOSITORY_ROOT, "src", "models.mjs")).href
+  )
+  const catalog = fallbackModels()
+  const identityOffences = []
+  for (const [upstreamCode, identity] of Object.entries(PUBLIC_MODEL_IDENTITIES)) {
+    const modelRecord = catalog[identity.id]
+    if (!modelRecord) {
+      identityOffences.push(`缺少公开模型 ${identity.id}`)
+      continue
+    }
+    if (modelRecord.name !== identity.name) identityOffences.push(`${identity.id}: 显示名不是 ${identity.name}`)
+    if (modelRecord.api?.id !== upstreamCode || modelRecord.apiId !== upstreamCode) {
+      identityOffences.push(`${identity.id}: api.id/apiId 不是 ${upstreamCode}`)
+    }
+    const idAlnum = identity.id.replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+    const nameAlnum = identity.name.replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+    if (!idAlnum || !nameAlnum.includes(idAlnum)) {
+      identityOffences.push(`${identity.id}: 显示名 ${identity.name} 不含模型 id 字母数字串`)
+    }
+    if (catalog[upstreamCode]) identityOffences.push(`${upstreamCode}: 旧 id 不应列在模型表`)
+    if (identity.aliases.length !== 1 || identity.aliases[0] !== upstreamCode) {
+      identityOffences.push(`${upstreamCode}: 旧 id 别名表异常`)
+    }
+  }
+  const seenNames = new Map()
+  for (const modelRecord of Object.values(catalog)) {
+    if (seenNames.has(modelRecord.name)) identityOffences.push(`显示名重复：${modelRecord.name}`)
+    seenNames.set(modelRecord.name, modelRecord.id)
+  }
+  if (identityOffences.length) identityOffences.forEach(checkFailed)
+  else checkPassed("公开模型 id 与显示名一一对齐，旧 id 只作别名")
+}
+
 console.log(failureCount ? `\n${failureCount} 项未通过` : "\n全部通过")
 process.exit(failureCount ? 1 : 0)
