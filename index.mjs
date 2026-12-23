@@ -10,7 +10,7 @@ import { AI_BASE, fetchUserId } from "./src/api.mjs"
 import { findBrowser, LOGIN_PAGE, startLoginWindow } from "./src/cdp-login.mjs"
 import { estimateTokens, runTurn } from "./src/chat.mjs"
 import { accountCooldownRemaining } from "./src/cooldown.mjs"
-import { generateImages } from "./src/images.mjs"
+import { generateImages, resolveWatermarkCrop } from "./src/images.mjs"
 import { accountLabel, isExpired, maskPhone, normalizeCredential } from "./src/credential.mjs"
 import { CODES, errorResponse, jsonError, notImplemented, signInRequired } from "./src/errors.mjs"
 import { ICON } from "./src/icon.mjs"
@@ -526,6 +526,8 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   prompt,
                   sessionId: String(imageBody.session_id || ""),
                   signal: init?.signal,
+                  watermarkCrop: resolveWatermarkCrop(options?.watermarkCrop),
+                  watermarkCropRatio: options?.watermarkCropRatio,
                 })
                 const imageData = []
                 for (const imageItem of generated.data.slice(0, requestedImageCount)) {
@@ -535,8 +537,11 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                   }
                   let b64Json = ""
                   try {
-                    const downloaded = await readAttachmentSource(imageItem.url, { signal: init?.signal })
-                    if (downloaded?.buffer?.length) b64Json = downloaded.buffer.toString("base64")
+                    if (imageItem.buffer?.length) b64Json = imageItem.buffer.toString("base64")
+                    else {
+                      const downloaded = await readAttachmentSource(imageItem.url, { signal: init?.signal })
+                      if (downloaded?.buffer?.length) b64Json = downloaded.buffer.toString("base64")
+                    }
                   } catch {}
                   imageData.push(
                     b64Json
@@ -714,6 +719,8 @@ export const LingxiPlugin = async (input = {}, options = {}) => {
                     prompt: imagePrompt,
                     sessionId: turnResult.sessionId || "",
                     signal: abortController.signal,
+                    watermarkCrop: resolveWatermarkCrop(options?.watermarkCrop),
+                    watermarkCropRatio: options?.watermarkCropRatio,
                   })
                   imageList = generated.data
                 } catch (errorObject) {

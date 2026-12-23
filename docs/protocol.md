@@ -250,7 +250,8 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 | PDF / Word | 已实现，真实账号实测 |
 | 额度卡片 | 已实现，真实账号实测；`plan` 来自 `queryUserBenefits`，本账号为空 |
 | 卡片回答 | 作为正文返回（命令 + 原文），真实账号实测 |
-| 图片 `b64_json` | 生成后立即下载，真实账号实测（6.25 MB PNG） |
+| 图片 `b64_json` | 生成后立即下载，真实账号实测（早期抓包文件名为 `.jpg` 的 6.25 MB 出图，格式与大小以当时下载为准） |
+| 生图水印裁剪 | 可选，默认关：`watermarkCrop`/`MCLOUD_WATERMARK_CROP` 开启（插件选项只认布尔 `true`，其余按关），比例 0.005–0.5（默认 0.07，`watermarkCropRatio`/`MCLOUD_WATERMARK_CROP_RATIO`）；仅非隔行 PNG 裁底部后经 `/hcy/file/create`+PUT+`/hcy/file/complete` 重传到对话文件并用 `/hcy/file/getDownloadUrl` 换链（聊天回答的图片链接随之变为该 15 分钟地址），JPEG 等非 PNG 或失败保留原图；真实出图水印位置与格式未实测 |
 | PNG 校验与 CRC 修复 | 真实账号实测（坏 CRC 修复后识别成功；截断文件 400） |
 | 视频生成 | 未实现：创建/查询契约已实测，成功态与下载字段未核实；账号额度不足，模型不列 |
 | MClaw 智能体 | 不做（WebSocket、订阅制） |

@@ -4,7 +4,7 @@
 # 移动云盘灵犀 for magpie
 ### 一条 Basic 令牌接进灵犀：流式对话、视觉与文档、文生图、提示词工具调用。
 
-[![version](https://img.shields.io/badge/version-0.1.25-111111)](CHANGELOG.md) [![provider](https://img.shields.io/badge/provider-mcloud-2f81f7)](#通道与请求) [![models](https://img.shields.io/badge/models-catalog-6ea8fe)](#模型目录) [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
+[![version](https://img.shields.io/badge/version-0.1.25--local-111111)](CHANGELOG.md) [![provider](https://img.shields.io/badge/provider-mcloud-2f81f7)](#通道与请求) [![models](https://img.shields.io/badge/models-catalog-6ea8fe)](#模型目录) [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
 <sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>baijiu666/magpie-mCloud</code> 0.1.25 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 </div>
@@ -39,7 +39,7 @@
 
 ## 选项与环境变量
 
-插件选项 `exportCredentials`（默认 false）与 `MCLOUD_EXPORT_CREDENTIALS` 等效；环境变量非法值回落默认。
+插件选项 `exportCredentials`（默认 false）与 `MCLOUD_EXPORT_CREDENTIALS` 等效；`watermarkCrop`（默认 false，只认布尔 `true`，非布尔按关）与 `MCLOUD_WATERMARK_CROP` 等效，`watermarkCropRatio`（默认 0.07，可调范围 0.005–0.5）与 `MCLOUD_WATERMARK_CROP_RATIO` 等效；环境变量非法值回落默认。
 
 | 变量 / 选项 | 默认 | 说明 |
 |---|---|---|
@@ -61,7 +61,7 @@
 ## 已知限制
 
 - 工具调用为提示词模拟；无视频/语音模型；上游返回卡片或非回答指令时按正文归因，不驱动 App 端卡片操作。
-- 生图请求体无模型字段，固定走账号默认生图模型；仅 `Seedream-5.0-flash` 可路由（目录 id `Seedream-5.0-flash-image`）；请求 `Wan2.7-Image` 等其它图片模型返回 501；响应 `model` 统一为请求公开图片模型 id，上游 raw `modelType` 不透传，未带请求且上游未报时省略。兼容保留：目录 id `Seedream-5.0-flash-image` 与显示名 `Seedream-5.0-flash Image` 含上游 raw id `Seedream-5.0-flash` 子串；宿主是否按 rawId 规则标记该显示名取决于宿主实现。
+- 生图请求体无模型字段，固定走账号默认生图模型；仅 `Seedream-5.0-flash` 可路由（目录 id `Seedream-5.0-flash-image`）；请求 `Wan2.7-Image` 等其它图片模型返回 501；响应 `model` 统一为请求公开图片模型 id，上游 raw `modelType` 不透传，未带请求且上游未报时省略。兼容保留：目录 id `Seedream-5.0-flash-image` 与显示名 `Seedream-5.0-flash Image` 含上游 raw id `Seedream-5.0-flash` 子串；宿主是否按 rawId 规则标记该显示名取决于宿主实现。开启水印裁剪时，仅对非隔行 PNG 按高度比例裁掉底部若干行（去右下角水印），裁剪结果上传到云盘 `/AI空间/AI助手/对话文件` 并经 `/hcy/file/getDownloadUrl` 换链（15 分钟有效），`b64_json` 直接返回裁剪字节；JPEG、隔行 PNG 或上传/换链失败保留原图与 24 小时签名链接。
 - `model` 回显（非流式与流式同规则）：统一改写为请求的公开模型 id（公开 id / 旧别名 / 上游 code / 显示名 / `mcloud/` 前缀都归一；请求未带 model 时用解析到的模型公开 id；上游帧缺 `modelType` 时也回退请求/解析到的模型公开 id，不锁空串）；流中换模型、未知上游值与工具/思考/usage 帧都保持一致且不泄漏 raw id；缺 content-type 或 text/plain 上游响应按 SSE/JSON/纯文本分类，无尾换行只处理一次，`data:`/`:` 开头普通文本不被误判为 SSE，纯文本不追加 `[DONE]`，usage 不变；SSE 默认首包 60 秒、空闲 120 秒超时，收到 `finishReason:stop` 或 `[DONE]` 即停读取消，不设 300 秒整请求上限。
 - 账号级 429/风控/额度冷却会影响该账号后续请求；本地冷却最长受 `MCLOUD_MAX_COOLDOWN_MS`（默认 30 分钟）约束，不原地等待超长 `Retry-After`；模型缓存与目录以账号为键，并发切换按账号排队；更多协议细节与证据见 `docs/protocol.md`、`docs/parity.md` 与 `CHANGELOG.md`。
 

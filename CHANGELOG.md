@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 0.1.25-local.20261223-r1 — 2026-12-23 生图右下角水印按高度比例裁剪（默认关，可调）
+
+改了什么：
+- 可选水印裁剪（`src/images.mjs`、`index.mjs`）：新增 `watermarkCrop`/`watermarkCropRatio` 插件选项与 `MCLOUD_WATERMARK_CROP`/`MCLOUD_WATERMARK_CROP_RATIO` 环境变量，默认关闭、比例默认 0.07（可调范围 0.005–0.5，越界或非法值回落默认）；插件选项 `watermarkCrop` 只认布尔 `true`，其他非布尔值（含字符串 `"false"`/`"0"`）按关，未设置时回落到环境变量，与 `exportCredentials` 的严格 `=== true` 一致；开启后 `generateImages` 下载出图，用内置 PNG 解码按高度比例裁掉底部行（`cropImageBottom`，重算 IHDR/IDAT CRC 并保留其余块），经 `/hcy/file/create`、PUT、`/hcy/file/complete` 重传到云盘对话文件，再经 `/hcy/file/getDownloadUrl` 换链；`/v1/images/generations` 的 `b64_json` 直接使用裁剪字节，`url` 返回换链地址（约 15 分钟有效，原图是 24 小时签名链接；聊天回答里的图片链接同样用换链地址）；JPEG、隔行 PNG 或上传/换链失败时保留原图与原链接，不中断生图；`docs/protocol.md` 把真实出图的格式记录更正为「早期抓包文件名为 `.jpg`」，并注明插件裁剪只处理 PNG。
+- 测试：新增 `tests/images.test.mjs`（默认关不裁剪、比例与环境变量校验、选项严格布尔、PNG 底部裁剪像素与块结构、开启后重传换链、非 PNG 回退、环境变量生效、插件选项经 `/v1/images/generations` 返回裁剪 `b64_json`）。
+- 文档：README 选项说明、已知限制与 `docs/protocol.md` 能力边界同步水印裁剪说明；`package.json` 版本按本地补丁惯例写 `0.1.25-local.20261223-r1`。
+
+怎么验证：
+- `node --test`：346 项全部通过，0 失败，0 skipped，exit 0。
+- `node tools/check.mjs`：全部通过，exit 0。
+- 证据档位：单元/端到端 mock 实跑；未发真实上游请求，真实出图水印位置与格式未实测。
+
+未验证：
+- 未发真实生图请求，未验证真实上游出图是否 PNG 以及水印高度是否落在默认 0.07 内；非 PNG 出图不裁剪（回退原图，捕获文件名为 `.jpg`）。
+- 未执行 magpie 重载，宿主加载新选项与环境变量未实测。
+
 ## 0.1.25-local.20261218-r7 — 2026-12-18 定点修复（全禁用不回退 last-good、无尾换行 SSE、enable:false、Seedream 限制）
 
 改了什么：
