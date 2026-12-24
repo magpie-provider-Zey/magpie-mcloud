@@ -33,7 +33,7 @@
 | `qwen3.8-max` Qwen3.8-Max；`qwen3.8-flash` Qwen3.8-Flash；`qwen3.7-plus` Qwen3.7-Plus；`qwen3.6-plus` Qwen3.6-Plus；`qwen3.5-plus` Qwen3.5-Plus | 800000 / `800K` | 是 | 是 |
 | `deepseek-v4.1-flash-1017` DeepSeek V4.1 Flash 1017（上游 `huoshan_deepseek_v4_1_flash`） | 40000 / `40K` | 否 | 是 |
 | `deepseek-v4-pro` DeepSeek-V4-Pro；`deepseek-v4-flash` DeepSeek-V4-Flash；`doubao-2.0-lite` 豆包 Doubao-2.0-Lite；`doubao-2.0-mini` 豆包 Doubao-2.0-Mini；`glm-5.2` GLM-5.2 | 40000 / `40K` | 是 | 是 |
-| `glm-5.3` GLM-5.3（上游 `huoshan_glm_5_3`） | 40000 / `40K` | 否 | 否 |
+| `glm-5.3` GLM-5.3（上游 `huoshan_glm_5_3`） | 40000 / `40K` | 否 | 是 |
 | `jiutian` Jiutian 九天大模型 | 9000 / `9K` | 否 | 否 |
 | `Seedream-5.0-flash-image` Seedream-5.0-flash Image（上游 `Seedream-5.0-flash`） | 图片模型，无 limit | 否 | 否 |
 

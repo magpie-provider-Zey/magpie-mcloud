@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## 0.1.25-local.20261224-r1 — 2026-12-24 同类问题排查：GLM-5.3 工具调用能力按实测改回 true
+
+改了什么：
+- 同类排查（模型 id 映射与过时探测结论）：复核仓库内全部公开 id → 上游 id 映射与静态排除项。公开 id 全部经 `api.id`/`apiId` 映射到上游 `modelCode`（`deepseek-v4.1-flash-1017` → `huoshan_deepseek_v4_1_flash`、`glm-5.3` → `huoshan_glm_5_3`、其余聊天与图片按身份表与目录 code），未见把带版本后缀的公开 id 映射回旧裸 id 的写法；仓库内无「404 必坏」之类旧探测注释或静默屏蔽列表（`Wan2.7-Image` 不列、视频模型不列均有当下实测依据）。
+- 唯一命中：`src/models.mjs` 的 `TOOLCALL_MODEL_IDS` 缺 `glm-5.3`，对应 2026-12-13 旧探测「`huoshan_glm_5_3` 只回文字」；2026-12-24 经 3426 复测 `mcloud/glm-5.3` 非流式 `tool_choice=auto`/`required` 与流式均 200 `finish_reason=tool_calls`（参数 `{"city":"上海"}`），旧结论过时。补 `glm-5.3`，`capabilities.toolcall` 与 `tool_call` 改为 true；`jiutian` 保持 false（本轮未复测）。
+- 测试与文档：`tests/plugin-r4.test.mjs`、`tests/plugin.test.mjs` 断言同步；README 模型表 `glm-5.3` toolcall 改「是」；`docs/protocol.md` 模型对账行与 `docs/reverse/mcloud/reconcile.md` 补 2026-12-24 复测记录；`package.json` 版本 `0.1.25-local.20261224-r1`。
+
+怎么验证：
+- `node --test`：346 项全部通过，0 失败，0 skipped，exit 0。
+- `node tools/check.mjs`：全部通过，exit 0。
+- 证据档位：单元/端到端 mock 实跑 + 经 3426 实发（非流式/流式/tools）。
+
+未验证：
+- `glm-5.3` 的 `thinking` 能力位未复测（目录 `enableSetThinking` 仍按上游字段）；`jiutian` 工具调用未复测；其余 11 个模型未逐个实发。
+
 ## 0.1.25-local.20261223-r1 — 2026-12-23 生图右下角水印按高度比例裁剪（默认关，可调）
 
 改了什么：

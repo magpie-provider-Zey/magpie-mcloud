@@ -64,7 +64,7 @@ test("config：provider 注册正确，未登录也有模型", () => {
   const glmEntry = providerDeclaration.models["glm-5.3"]
   assert.equal(glmEntry.name, "GLM-5.3")
   assert.equal(glmEntry.api.id, "huoshan_glm_5_3")
-  assert.equal(glmEntry.capabilities.toolcall, false, "GLM-5.3 实测不按标记调用")
+  assert.equal(glmEntry.capabilities.toolcall, true, "GLM-5.3 2026-12-24 经 3426 复测非流/流式均返回 tool_calls（旧探测结论过时）")
   assert.equal(providerDeclaration.models["jiutian"].capabilities.toolcall, false, "九天实测带工具提示返回空正文")
   assert.equal(modelEntry.variants, undefined, "上游只有布尔思考开关，没有档位")
   assert.deepEqual(modelEntry.limit, { context: 40000, output: 32768 }, "上下文取 maxInputLength，输出取文档实测下界 32768（来源 docs/protocol.md 八）")

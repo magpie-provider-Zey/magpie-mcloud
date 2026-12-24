@@ -173,7 +173,7 @@ OpenAI 兼容参数 `max_tokens`、`max_completion_tokens`、`temperature`、`to
 | 生图请求模型解析 | `/v1/images/generations` 接受已实测可路由的账号默认生图模型别名（`Seedream-5.0-flash-image`、`mcloud/Seedream-5.0-flash-image`、`Seedream-5.0-flash`）；上游请求体无模型字段（见三），固定走账号默认生图模型。`Wan2.7-Image` 等未验证可路由的图片模型返回 501 `not_implemented`，不发上游；响应 `model` 统一为请求公开图片模型 id，上游 raw `flowResult.modelType` 经目录身份映射不透传；未带请求且上游未报时省略 | 真机复测（Seedream）+ 代码审查 |
 | `limit.context` | `maxInputLength`（Qwen 系 800000，DeepSeek/GLM/豆包 40000，九天 9000）；真实 ≥1,000,000 时 `limit.context` 统一写 1000000（前端 ctxShort 显示 1M，不写 1,048,576 变 1.0M）；<1,000,000 保留真实值。模型 `tag`：<1M 写 `Math.round(context/1000)+"K"`（800K/40K/9K），已有 tag 合并 `上下文 · 原tag`；已有 tag（含合并、≥1M 与图片模型分支）统一裁剪到 ≤16 字且不拆代理对；≥1M 不写 K tag；图片模型不写 limit | 接口字段 + 宿主 ctxShort/modelTag 规则 |
 | `limit.output` | 32768（上游 `maxOutputLength` 等有值时用上游值；否则仅 context ≥ 32768 时回退写 32768，九天 context 9000 不写） | 实测下界（文档记录，非上游字段）：0.1.25 基线 2026-12-13 DeepSeek-V4.1-Flash 单轮输出 133346 字符、`finishReason:"stop"`，约 33k token，保守取 32768 |
-| `capabilities.toolcall` | 按模型实测 | 实测（2026-12-13，见 `reconcile.md`） |
+| `capabilities.toolcall` | 按模型实测 | 实测（2026-12-13，见 `reconcile.md`）；2026-12-24 复测 `glm-5.3` 返回 `tool_calls` 改 true，`jiutian` 未复测保持 false |
 | `capabilities.input.image` | true | 真图实测（含 URL 与 data URI） |
 | 能力字段五键 | `input` 与 `output` 都显式写全 `text/image/audio/video/pdf`；缺失项写 `false` | 宿主契约 1.4 |
 | `rate` / 倍率 | `tokenRatio` 为正数才写 `rate`；`paid:false` 写 `free:true`，`paid:true`/缺失不猜 | `tokenRatio` 全为 null；扣费实测为 0（见七） |

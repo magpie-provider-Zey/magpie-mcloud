@@ -111,6 +111,7 @@ const TOOLCALL_MODEL_IDS = new Set([
   "doubao-2.0-lite",
   "doubao-2.0-mini",
   "glm-5.2",
+  "glm-5.3",
 ])
 
 export const VERIFIED_IMAGE_MODEL_IDS = Object.freeze(["Seedream-5.0-flash"])

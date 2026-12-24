@@ -75,7 +75,7 @@ test("公开模型 id：兜底表与 config 覆盖全部模型，显示名含 id
   const expectedToolcallById = new Map([
     ["qwen3.8-max", true],
     ["deepseek-v4.1-flash-1017", true],
-    ["glm-5.3", false],
+    ["glm-5.3", true],
     ["qwen3.8-flash", true],
     ["deepseek-v4-pro", true],
     ["deepseek-v4-flash", true],
@@ -144,7 +144,7 @@ test("fromAccountConfig：上游 code 与 description 映射为公开 id/显示�
   assert.ok(glmEntry)
   assert.equal(glmEntry.name, "GLM-5.3")
   assert.equal(glmEntry.api.id, "huoshan_glm_5_3")
-  assert.equal(glmEntry.capabilities.toolcall, false)
+  assert.equal(glmEntry.capabilities.toolcall, true)
   assert.equal(glmEntry.limit.context, 40000)
   assert.equal(liveCatalog["huoshan_glm_5_3"], undefined)
 

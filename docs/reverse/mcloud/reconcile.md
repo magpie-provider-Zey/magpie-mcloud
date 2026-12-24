@@ -97,3 +97,13 @@
 | 工具第 2 轮 | 回传 assistant `tool_calls` + `role:"tool"` 结果：200 `finish_reason=stop`，回答含「上海当前温度为 23°C」 |
 | 测试 | `node --test "tests/**/*.test.mjs"` 200 项通过；`node tools/check.mjs` 全部通过 |
 | 未验证 | 视频 3 个模型仍因账号额度低于最低价未测（见上「视频」节）；真实工具结果图片上传仅由假 upstream 单测覆盖（未产生云盘附件） |
+
+## 2026-12-24 同类排查复测（id 映射与旧探测结论）
+
+| 项 | 结果 |
+|---|---|
+| 公开 id → 上游 id | 13 聊天 + 1 图片全部经 `api.id`/`apiId` 映射到上游 `modelCode`（`deepseek-v4.1-flash-1017` → `huoshan_deepseek_v4_1_flash`、`glm-5.3` → `huoshan_glm_5_3`）；无带版本后缀公开 id 映射回旧裸 id；旧 id/显示名只作请求别名 |
+| 3426 实发 | `mcloud/deepseek-v4.1-flash-1017` 非流式 200、流式 200（`[DONE]`）、tools 200 `finish_reason=tool_calls`；`mcloud/glm-5.3` 非流式 200、流式 200、tools（`auto`/`required`、非流/流式）200 `finish_reason=tool_calls` 参数 `{"city":"上海"}`；旧别名 `mcloud/deepseek-v4.1-flash` 200 且回显归一为 `deepseek-v4.1-flash-1017` |
+| 过时结论 | 2026-12-13 旧探测「`huoshan_glm_5_3` 只回文字」已过时：现返回 `tool_calls`，`src/models.mjs` `TOOLCALL_MODEL_IDS` 补 `glm-5.3`，能力位改 true；`jiutian` 未复测保持 false |
+| 静态屏蔽 | 未发现基于旧结论把可用模型屏蔽的静态列表；`Wan2.7-Image` 不列、视频模型不列、账号禁用项过滤均按现行规则 |
+| 错误定位 | 未知模型返回 404 `未知模型：<id>`（插件本地拦截）；上游错误经 `errorFromResponse` 保留上游 `message` 与状态，冷却/限流按账号记，无模型 id 混淆 |
