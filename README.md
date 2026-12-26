@@ -6,7 +6,7 @@
 
 [![version](https://img.shields.io/badge/version-0.1.25--local-111111)](CHANGELOG.md) [![provider](https://img.shields.io/badge/provider-mcloud-2f81f7)](#通道与请求) [![models](https://img.shields.io/badge/models-catalog-6ea8fe)](#模型目录) [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-<sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>baijiu666/magpie-mCloud</code> 0.1.25 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
+<sub>非官方 · 独立分支 · 基于 baijiu666/magpie-mCloud 0.1.25 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 </div>
 
 ---
